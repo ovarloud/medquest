@@ -1,0 +1,22 @@
+{
+  "name": "MedQuest — Anatomie & Biochimie PASS/LAS",
+  "short_name": "MedQuest",
+  "description": "Jeu et atlas 3D interactif d'anatomie et de biochimie pour préparer la 1re année de médecine (PASS/LAS), utilisable hors-ligne.",
+  "lang": "fr",
+  "dir": "ltr",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "any",
+  "theme_color": "#0F766E",
+  "background_color": "#F5F8FA",
+  "categories": ["education", "medical", "games"],
+  "icons": [
+    {
+      "src": "./icons/icon.svg",
+      "sizes": "any",
+      "type": "image/svg+xml",
+      "purpose": "any maskable"
+    }
+  ]
+}
