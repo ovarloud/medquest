@@ -39,6 +39,7 @@ function injectSwPrecache(): Plugin {
 }
 
 export default defineConfig({
+  base: './',
   plugins: [react(), tailwindcss(), injectSwPrecache()],
   build: {
     target: 'es2022',
