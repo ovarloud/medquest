@@ -1,10 +1,12 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as THREE from 'three';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import {
   BookOpen,
   CheckCircle2,
   Eye,
+  HeartPulse,
   Layers,
   RotateCcw,
   Sparkles,
@@ -15,6 +17,15 @@ import {
 import { ANATOMY_PRESETS, ANATOMY_STRUCTURES, SYSTEM_META } from '../data/anatomyStructures3D';
 import type { AnatomyPresetId, AnatomyStructure3D, AnatomySystem } from '../types';
 import { useProgress } from '../lib/progressStore';
+import { createAnatomyMaterials } from '../three/proceduralTextures';
+import { buildBodyShell, buildSkeletonSystem } from '../three/buildBodyAndSkeleton';
+import {
+  buildCardioSystem,
+  buildDigestifSystem,
+  buildMuscularSystem,
+  buildNervousSystem,
+  buildRespiratorySystem,
+} from '../three/buildOrgans';
 
 interface AnatomyViewer3DProps {
   initialPreset?: AnatomyPresetId;
@@ -32,386 +43,6 @@ const ALL_SYSTEMS: AnatomySystem[] = [
   'digestif',
 ];
 
-function tagObject(obj: THREE.Object3D, structureId: string, system: AnatomySystem) {
-  obj.traverse((child) => {
-    child.userData.structureId = structureId;
-    child.userData.system = system;
-  });
-}
-
-function makeMat(color: string, opts: THREE.MeshStandardMaterialParameters = {}) {
-  return new THREE.MeshStandardMaterial({
-    color,
-    roughness: 0.42,
-    metalness: 0.06,
-    ...opts,
-  });
-}
-
-function buildHumanAnatomy() {
-  const root = new THREE.Group();
-  const systemGroups: Record<AnatomySystem, THREE.Group> = {
-    squelette: new THREE.Group(),
-    musculaire: new THREE.Group(),
-    cardio: new THREE.Group(),
-    nerveux: new THREE.Group(),
-    respiratoire: new THREE.Group(),
-    digestif: new THREE.Group(),
-  };
-
-  Object.entries(systemGroups).forEach(([sys, group]) => {
-    group.name = sys;
-    root.add(group);
-  });
-
-  // Outer translucent skin shell
-  const shellGroup = new THREE.Group();
-  const shellMat = new THREE.MeshPhysicalMaterial({
-    color: '#93c5fd',
-    transparent: true,
-    opacity: 0.14,
-    roughness: 0.55,
-    metalness: 0.02,
-    depthWrite: false,
-  });
-
-  const addShellPart = (geo: THREE.BufferGeometry, pos: [number, number, number], rot?: [number, number, number], scale?: [number, number, number]) => {
-    const m = new THREE.Mesh(geo, shellMat);
-    m.position.set(...pos);
-    if (rot) m.rotation.set(...rot);
-    if (scale) m.scale.set(...scale);
-    shellGroup.add(m);
-  };
-  addShellPart(new THREE.SphereGeometry(0.145, 24, 24), [0, 1.66, 0], undefined, [0.88, 1.08, 0.96]); // head
-  addShellPart(new THREE.CylinderGeometry(0.065, 0.075, 0.13, 18), [0, 1.5, 0]); // neck
-  addShellPart(new THREE.CapsuleGeometry(0.185, 0.34, 12, 24), [0, 1.24, 0], undefined, [1.22, 1.0, 0.72]); // chest
-  addShellPart(new THREE.CapsuleGeometry(0.155, 0.25, 12, 24), [0, 0.92, 0], undefined, [1.12, 1.0, 0.74]); // abdomen/pelvis
-  for (const s of [-1, 1]) {
-    addShellPart(new THREE.CapsuleGeometry(0.056, 0.44, 10, 16), [s * 0.34, 1.13, 0], [0, 0, s * -0.14]); // arms
-    addShellPart(new THREE.CapsuleGeometry(0.078, 0.62, 10, 18), [s * 0.13, 0.43, 0], [0, 0, s * 0.03]); // legs
-  }
-  root.add(shellGroup);
-
-  // ---- SQUELETTE ----
-  const boneMat = () => makeMat('#e2e8f0', { roughness: 0.52, metalness: 0.05 });
-
-  // Crâne
-  const skull = new THREE.Mesh(
-    new THREE.SphereGeometry(0.125, 24, 24),
-    boneMat()
-  );
-  skull.position.set(0, 1.665, -0.005);
-  skull.scale.set(0.86, 1.02, 0.95);
-  tagObject(skull, 'crane', 'squelette');
-  systemGroups.squelette.add(skull);
-
-  // Rachis
-  const spineGroup = new THREE.Group();
-  for (let i = 0; i < 16; i++) {
-    const v = new THREE.Mesh(new THREE.CylinderGeometry(0.032, 0.036, 0.034, 12), boneMat());
-    const y = 0.86 + i * 0.042;
-    const zCurve = Math.sin((i / 15) * Math.PI * 1.45) * 0.025 - 0.085;
-    v.position.set(0, y, zCurve);
-    spineGroup.add(v);
-  }
-  tagObject(spineGroup, 'rachis', 'squelette');
-  systemGroups.squelette.add(spineGroup);
-
-  // Sternum & Côtes
-  const ribGroup = new THREE.Group();
-  const sternum = new THREE.Mesh(new THREE.BoxGeometry(0.042, 0.21, 0.022), boneMat());
-  sternum.position.set(0, 1.255, 0.118);
-  ribGroup.add(sternum);
-  for (let r = 0; r < 6; r++) {
-    const y = 1.36 - r * 0.042;
-    const radiusX = 0.165 + Math.sin((r / 5) * Math.PI) * 0.035;
-    const rib = new THREE.Mesh(new THREE.TorusGeometry(radiusX, 0.009, 8, 28, Math.PI * 1.55), boneMat());
-    rib.position.set(0, y, 0.0);
-    rib.rotation.x = Math.PI / 2 + 0.16;
-    rib.rotation.z = Math.PI * 0.72;
-    rib.scale.set(1.0, 0.66, 1.0);
-    ribGroup.add(rib);
-  }
-  for (const s of [-1, 1]) {
-    const clavicle = new THREE.Mesh(new THREE.CylinderGeometry(0.011, 0.011, 0.18, 10), boneMat());
-    clavicle.position.set(s * 0.11, 1.41, 0.08);
-    clavicle.rotation.z = s * (Math.PI / 2 - 0.18);
-    ribGroup.add(clavicle);
-  }
-  tagObject(ribGroup, 'sternum-cotes', 'squelette');
-  systemGroups.squelette.add(ribGroup);
-
-  // Humérus & avant-bras
-  const humerusGroup = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const hum = new THREE.Mesh(new THREE.CapsuleGeometry(0.019, 0.24, 8, 12), boneMat());
-    hum.position.set(s * 0.31, 1.24, 0);
-    hum.rotation.z = s * -0.15;
-    humerusGroup.add(hum);
-    const radius = new THREE.Mesh(new THREE.CapsuleGeometry(0.013, 0.21, 8, 10), boneMat());
-    radius.position.set(s * 0.355, 0.96, 0.012);
-    radius.rotation.z = s * -0.11;
-    humerusGroup.add(radius);
-  }
-  tagObject(humerusGroup, 'humerus', 'squelette');
-  systemGroups.squelette.add(humerusGroup);
-
-  // Bassin
-  const pelvisGroup = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const ilium = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.028, 10, 20, Math.PI * 1.15), boneMat());
-    ilium.position.set(s * 0.095, 0.83, 0);
-    ilium.rotation.y = Math.PI / 2;
-    ilium.rotation.z = -0.35;
-    ilium.scale.set(0.8, 1.15, 0.7);
-    pelvisGroup.add(ilium);
-  }
-  const sacrum = new THREE.Mesh(new THREE.ConeGeometry(0.06, 0.12, 8), boneMat());
-  sacrum.position.set(0, 0.8, -0.055);
-  sacrum.rotation.x = Math.PI;
-  pelvisGroup.add(sacrum);
-  tagObject(pelvisGroup, 'bassin', 'squelette');
-  systemGroups.squelette.add(pelvisGroup);
-
-  // Fémurs
-  const femurGroup = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const femur = new THREE.Mesh(new THREE.CapsuleGeometry(0.026, 0.33, 8, 14), boneMat());
-    femur.position.set(s * 0.128, 0.56, 0);
-    femur.rotation.z = s * 0.05;
-    femurGroup.add(femur);
-    const head = new THREE.Mesh(new THREE.SphereGeometry(0.032, 12, 12), boneMat());
-    head.position.set(s * 0.105, 0.75, 0);
-    femurGroup.add(head);
-  }
-  tagObject(femurGroup, 'femur', 'squelette');
-  systemGroups.squelette.add(femurGroup);
-
-  // Tibia & Fibula
-  const tibiaGroup = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const tibia = new THREE.Mesh(new THREE.CapsuleGeometry(0.02, 0.31, 8, 12), boneMat());
-    tibia.position.set(s * 0.12, 0.2, 0);
-    tibiaGroup.add(tibia);
-    const fibula = new THREE.Mesh(new THREE.CapsuleGeometry(0.011, 0.29, 8, 10), boneMat());
-    fibula.position.set(s * 0.155, 0.19, -0.01);
-    tibiaGroup.add(fibula);
-    const foot = new THREE.Mesh(new THREE.BoxGeometry(0.08, 0.035, 0.16), boneMat());
-    foot.position.set(s * 0.128, 0.02, 0.045);
-    tibiaGroup.add(foot);
-  }
-  tagObject(tibiaGroup, 'tibia', 'squelette');
-  systemGroups.squelette.add(tibiaGroup);
-
-  // ---- MUSCULAIRE ----
-  const pecGroup = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const pec = new THREE.Mesh(new THREE.SphereGeometry(0.088, 18, 16), makeMat('#c24957', { roughness: 0.55 }));
-    pec.position.set(s * 0.095, 1.3, 0.11);
-    pec.scale.set(1.18, 0.78, 0.45);
-    pecGroup.add(pec);
-  }
-  tagObject(pecGroup, 'pectoral', 'musculaire');
-  systemGroups.musculaire.add(pecGroup);
-
-  const deltGroup = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const delt = new THREE.Mesh(new THREE.SphereGeometry(0.072, 16, 16), makeMat('#b43d4c', { roughness: 0.55 }));
-    delt.position.set(s * 0.275, 1.36, 0.01);
-    delt.scale.set(0.9, 1.28, 0.95);
-    deltGroup.add(delt);
-  }
-  tagObject(deltGroup, 'deltoide', 'musculaire');
-  systemGroups.musculaire.add(deltGroup);
-
-  const absGroup = new THREE.Group();
-  for (let row = 0; row < 3; row++) {
-    for (const s of [-1, 1]) {
-      const ab = new THREE.Mesh(new THREE.BoxGeometry(0.056, 0.068, 0.028), makeMat('#be4b55', { roughness: 0.55 }));
-      ab.position.set(s * 0.036, 1.07 - row * 0.078, 0.105);
-      absGroup.add(ab);
-    }
-  }
-  tagObject(absGroup, 'abdominaux', 'musculaire');
-  systemGroups.musculaire.add(absGroup);
-
-  const quadGroup = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const quad = new THREE.Mesh(new THREE.CapsuleGeometry(0.052, 0.27, 10, 16), makeMat('#b84552', { roughness: 0.58 }));
-    quad.position.set(s * 0.128, 0.56, 0.032);
-    quad.scale.set(0.95, 1, 0.78);
-    quadGroup.add(quad);
-  }
-  tagObject(quadGroup, 'quadriceps', 'musculaire');
-  systemGroups.musculaire.add(quadGroup);
-
-  // ---- CARDIOVASCULAIRE (cœur détaillé pour zoom profond) ----
-  const heartGroup = new THREE.Group();
-  // Atrium droit
-  const ra = new THREE.Mesh(new THREE.SphereGeometry(0.04, 18, 18), makeMat('#3b82f6', { roughness: 0.32 }));
-  ra.position.set(-0.015, 1.265, 0.065);
-  tagObject(ra, 'oreillette-droite', 'cardio');
-  heartGroup.add(ra);
-
-  // Ventricule droit
-  const rv = new THREE.Mesh(new THREE.ConeGeometry(0.048, 0.115, 20), makeMat('#2563eb', { roughness: 0.32 }));
-  rv.position.set(0.016, 1.205, 0.085);
-  rv.rotation.z = Math.PI + 0.38;
-  rv.rotation.x = 0.22;
-  tagObject(rv, 'ventricule-droit', 'cardio');
-  heartGroup.add(rv);
-
-  // Ventricule gauche (plus épais, forme l'apex)
-  const lv = new THREE.Mesh(new THREE.SphereGeometry(0.054, 22, 22), makeMat('#dc2626', { roughness: 0.3 }));
-  lv.position.set(0.068, 1.205, 0.068);
-  lv.scale.set(0.88, 1.26, 0.92);
-  lv.rotation.z = 0.34;
-  tagObject(lv, 'ventricule-gauche', 'cardio');
-  heartGroup.add(lv);
-
-  // Valve mitrale (anneau doré brillant visible en zoom)
-  const mitral = new THREE.Mesh(
-    new THREE.TorusGeometry(0.024, 0.008, 12, 24),
-    makeMat('#fbbf24', { emissive: '#92400e', emissiveIntensity: 0.25, roughness: 0.25 })
-  );
-  mitral.position.set(0.058, 1.246, 0.088);
-  mitral.rotation.x = Math.PI / 2 - 0.35;
-  tagObject(mitral, 'valve-mitrale', 'cardio');
-  heartGroup.add(mitral);
-
-  // Aorte (crosse + tronc descendant)
-  const aortaCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.035, 1.26, 0.06),
-    new THREE.Vector3(0.03, 1.335, 0.045),
-    new THREE.Vector3(0.0, 1.345, -0.01),
-    new THREE.Vector3(-0.012, 1.18, -0.045),
-    new THREE.Vector3(-0.01, 0.92, -0.048),
-  ]);
-  const aorta = new THREE.Mesh(new THREE.TubeGeometry(aortaCurve, 32, 0.016, 12, false), makeMat('#ef4444', { roughness: 0.3 }));
-  tagObject(aorta, 'aorte', 'cardio');
-  heartGroup.add(aorta);
-
-  systemGroups.cardio.add(heartGroup);
-
-  // ---- SYSTÈME NERVEUX (encéphale détaillé par lobes) ----
-  const frontal = new THREE.Mesh(new THREE.SphereGeometry(0.064, 20, 18), makeMat('#f59e0b', { roughness: 0.42 }));
-  frontal.position.set(0, 1.69, 0.052);
-  frontal.scale.set(1.22, 0.92, 1.0);
-  tagObject(frontal, 'lobe-frontal', 'nerveux');
-  systemGroups.nerveux.add(frontal);
-
-  const parietal = new THREE.Mesh(new THREE.SphereGeometry(0.064, 20, 18), makeMat('#fb923c', { roughness: 0.42 }));
-  parietal.position.set(0, 1.715, -0.024);
-  parietal.scale.set(1.28, 0.88, 0.95);
-  tagObject(parietal, 'lobe-parietal', 'nerveux');
-  systemGroups.nerveux.add(parietal);
-
-  const temporalGroup = new THREE.Group();
-  for (const s of [-1, 1]) {
-    const temp = new THREE.Mesh(new THREE.SphereGeometry(0.038, 16, 14), makeMat('#eab308', { roughness: 0.42 }));
-    temp.position.set(s * 0.072, 1.64, -0.004);
-    temp.scale.set(0.75, 0.82, 1.4);
-    temporalGroup.add(temp);
-  }
-  tagObject(temporalGroup, 'lobe-temporal', 'nerveux');
-  systemGroups.nerveux.add(temporalGroup);
-
-  const occipital = new THREE.Mesh(new THREE.SphereGeometry(0.052, 18, 16), makeMat('#f97316', { roughness: 0.42 }));
-  occipital.position.set(0, 1.66, -0.076);
-  occipital.scale.set(1.2, 0.9, 0.82);
-  tagObject(occipital, 'lobe-occipital', 'nerveux');
-  systemGroups.nerveux.add(occipital);
-
-  const cerebellum = new THREE.Mesh(new THREE.SphereGeometry(0.044, 18, 16), makeMat('#d97706', { roughness: 0.5 }));
-  cerebellum.position.set(0, 1.585, -0.072);
-  cerebellum.scale.set(1.38, 0.72, 0.88);
-  tagObject(cerebellum, 'cervelet', 'nerveux');
-  systemGroups.nerveux.add(cerebellum);
-
-  const cord = new THREE.Mesh(new THREE.CylinderGeometry(0.012, 0.009, 0.62, 10), makeMat('#fcd34d', { roughness: 0.4 }));
-  cord.position.set(0, 1.24, -0.055);
-  tagObject(cord, 'moelle-epiniere', 'nerveux');
-  systemGroups.nerveux.add(cord);
-
-  // ---- APPAREIL RESPIRATOIRE ----
-  const tracheaGroup = new THREE.Group();
-  const trachea = new THREE.Mesh(new THREE.CylinderGeometry(0.017, 0.017, 0.16, 12), makeMat('#38bdf8', { roughness: 0.4 }));
-  trachea.position.set(0, 1.41, 0.025);
-  tracheaGroup.add(trachea);
-  for (let i = 0; i < 6; i++) {
-    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.019, 0.0035, 6, 16), makeMat('#bae6fd'));
-    ring.position.set(0, 1.35 + i * 0.024, 0.025);
-    ring.rotation.x = Math.PI / 2;
-    tracheaGroup.add(ring);
-  }
-  tagObject(tracheaGroup, 'trachee', 'respiratoire');
-  systemGroups.respiratoire.add(tracheaGroup);
-
-  const lungR = new THREE.Mesh(new THREE.CapsuleGeometry(0.068, 0.145, 14, 20), makeMat('#0ea5e9', { transparent: true, opacity: 0.86, roughness: 0.48 }));
-  lungR.position.set(-0.115, 1.245, 0.025);
-  lungR.scale.set(1.0, 1.0, 0.92);
-  tagObject(lungR, 'poumon-droit', 'respiratoire');
-  systemGroups.respiratoire.add(lungR);
-
-  const lungL = new THREE.Mesh(new THREE.CapsuleGeometry(0.06, 0.14, 14, 20), makeMat('#0284c7', { transparent: true, opacity: 0.86, roughness: 0.48 }));
-  lungL.position.set(0.125, 1.245, 0.022);
-  lungL.scale.set(0.92, 1.0, 0.9);
-  tagObject(lungL, 'poumon-gauche', 'respiratoire');
-  systemGroups.respiratoire.add(lungL);
-
-  const diaphragm = new THREE.Mesh(
-    new THREE.SphereGeometry(0.165, 22, 12, 0, Math.PI * 2, 0, Math.PI * 0.36),
-    makeMat('#0369a1', { side: THREE.DoubleSide, roughness: 0.55 })
-  );
-  diaphragm.position.set(0, 1.005, 0.02);
-  diaphragm.scale.set(1.12, 0.9, 0.68);
-  tagObject(diaphragm, 'diaphragme', 'respiratoire');
-  systemGroups.respiratoire.add(diaphragm);
-
-  // ---- DIGESTIF & URINAIRE ----
-  const liver = new THREE.Mesh(new THREE.SphereGeometry(0.088, 20, 16), makeMat('#9a3412', { roughness: 0.36 }));
-  liver.position.set(-0.082, 1.055, 0.065);
-  liver.scale.set(1.28, 0.65, 0.82);
-  liver.rotation.z = 0.25;
-  tagObject(liver, 'foie', 'digestif');
-  systemGroups.digestif.add(liver);
-
-  const stomachCurve = new THREE.CatmullRomCurve3([
-    new THREE.Vector3(0.02, 1.08, 0.05),
-    new THREE.Vector3(0.085, 1.045, 0.065),
-    new THREE.Vector3(0.095, 0.975, 0.068),
-    new THREE.Vector3(0.025, 0.96, 0.052),
-  ]);
-  const stomach = new THREE.Mesh(new THREE.TubeGeometry(stomachCurve, 22, 0.036, 14, false), makeMat('#ea580c', { roughness: 0.42 }));
-  tagObject(stomach, 'estomac', 'digestif');
-  systemGroups.digestif.add(stomach);
-
-  const intestGroup = new THREE.Group();
-  const colon = new THREE.Mesh(new THREE.TorusGeometry(0.105, 0.022, 12, 28, Math.PI * 1.45), makeMat('#14b8a6', { roughness: 0.48 }));
-  colon.position.set(0, 0.885, 0.055);
-  colon.rotation.z = -0.72;
-  intestGroup.add(colon);
-  for (let i = 0; i < 4; i++) {
-    const loop = new THREE.Mesh(new THREE.CapsuleGeometry(0.017, 0.11, 6, 12), makeMat('#2dd4bf', { roughness: 0.48 }));
-    loop.position.set((i % 2 === 0 ? 1 : -1) * 0.015, 0.92 - i * 0.028, 0.062);
-    loop.rotation.z = Math.PI / 2 + (i % 2 === 0 ? 0.08 : -0.08);
-    intestGroup.add(loop);
-  }
-  tagObject(intestGroup, 'intestins', 'digestif');
-  systemGroups.digestif.add(intestGroup);
-
-  const kidneysGroup = new THREE.Group();
-  const kRight = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.044, 10, 14), makeMat('#7f1d1d', { roughness: 0.35 }));
-  kRight.position.set(-0.072, 0.98, -0.065);
-  const kLeft = new THREE.Mesh(new THREE.CapsuleGeometry(0.024, 0.044, 10, 14), makeMat('#7f1d1d', { roughness: 0.35 }));
-  kLeft.position.set(0.072, 1.005, -0.065); // rein droit légèrement plus bas !
-  kidneysGroup.add(kRight, kLeft);
-  tagObject(kidneysGroup, 'reins', 'digestif');
-  systemGroups.digestif.add(kidneysGroup);
-
-  return { root, systemGroups, shellGroup, shellMat, heartGroup };
-}
-
 export function AnatomyViewer3D({
   initialPreset = 'corps',
   filterChapterId,
@@ -423,7 +54,7 @@ export function AnatomyViewer3D({
 
   const [visibleSystems, setVisibleSystems] = useState<Record<AnatomySystem, boolean>>({
     squelette: true,
-    musculaire: initialPreset === 'corps' ? false : false,
+    musculaire: false,
     cardio: true,
     nerveux: true,
     respiratoire: true,
@@ -432,6 +63,7 @@ export function AnatomyViewer3D({
   const [explode, setExplode] = useState(0);
   const [shellOpacity, setShellOpacity] = useState(0.14);
   const [activePreset, setActivePreset] = useState<AnatomyPresetId>(initialPreset);
+  const [heartCutaway, setHeartCutaway] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [webglError, setWebglError] = useState(false);
   const [controlsOpen, setControlsOpen] = useState(!compact);
@@ -453,16 +85,16 @@ export function AnatomyViewer3D({
     controls?: OrbitControls;
     systemGroups?: Record<AnatomySystem, THREE.Group>;
     shellMat?: THREE.MeshPhysicalMaterial;
+    anteriorShell?: THREE.Group;
+    cutawayInterior?: THREE.Group;
+    heartAssembly?: THREE.Group;
     desiredPos?: THREE.Vector3;
     desiredTarget?: THREE.Vector3;
     selectedId?: string | null;
     locateMode?: boolean;
     currentTarget?: AnatomyStructure3D | null;
     reducedMotion?: boolean;
-    theme?: 'light' | 'dark';
-    renderer?: THREE.WebGLRenderer;
     scene?: THREE.Scene;
-    heartGroup?: THREE.Group;
   }>({});
 
   const currentTarget = locateMode ? targetQueue[targetIdx] ?? null : null;
@@ -472,8 +104,7 @@ export function AnatomyViewer3D({
     sceneRefs.current.locateMode = locateMode;
     sceneRefs.current.currentTarget = currentTarget;
     sceneRefs.current.reducedMotion = state.profile.reducedMotion;
-    sceneRefs.current.theme = state.profile.theme;
-  }, [selectedId, locateMode, currentTarget, state.profile.reducedMotion, state.profile.theme]);
+  }, [selectedId, locateMode, currentTarget, state.profile.reducedMotion]);
 
   useEffect(() => {
     const groups = sceneRefs.current.systemGroups;
@@ -491,15 +122,21 @@ export function AnatomyViewer3D({
   }, [shellOpacity]);
 
   useEffect(() => {
+    const { anteriorShell, cutawayInterior } = sceneRefs.current;
+    if (!anteriorShell || !cutawayInterior) return;
+    anteriorShell.visible = !heartCutaway;
+    cutawayInterior.visible = heartCutaway;
+  }, [heartCutaway]);
+
+  useEffect(() => {
     const groups = sceneRefs.current.systemGroups;
     if (!groups) return;
-    // Smooth horizontal spread for exploded view
-    groups.squelette.position.set(0, 0, -explode * 0.25);
-    groups.nerveux.position.set(-explode * 0.42, explode * 0.14, 0);
-    groups.cardio.position.set(explode * 0.34, 0.02 * explode, explode * 0.32);
-    groups.respiratoire.position.set(explode * 0.56, 0.04 * explode, -explode * 0.06);
-    groups.digestif.position.set(-explode * 0.38, -explode * 0.08, explode * 0.22);
-    groups.musculaire.position.set(explode * 0.68, 0, explode * 0.18);
+    groups.squelette.position.set(0, 0, -explode * 0.24);
+    groups.nerveux.position.set(-explode * 0.42, explode * 0.12, 0);
+    groups.cardio.position.set(explode * 0.34, 0.02 * explode, explode * 0.28);
+    groups.respiratoire.position.set(explode * 0.56, 0.04 * explode, -explode * 0.05);
+    groups.digestif.position.set(-explode * 0.38, -explode * 0.08, explode * 0.20);
+    groups.musculaire.position.set(explode * 0.68, 0, explode * 0.16);
   }, [explode]);
 
   useEffect(() => {
@@ -508,18 +145,43 @@ export function AnatomyViewer3D({
     sceneRefs.current.desiredPos = new THREE.Vector3(...preset.position);
     sceneRefs.current.desiredTarget = new THREE.Vector3(...preset.target);
     if (activePreset === 'coeur') {
-      setVisibleSystems((v) => ({ ...v, cardio: true, musculaire: false }));
-      setShellOpacity(0.06);
+      setVisibleSystems({
+        squelette: false,
+        musculaire: false,
+        cardio: true,
+        nerveux: false,
+        respiratoire: false,
+        digestif: false,
+      });
+      setShellOpacity(0.0);
     } else if (activePreset === 'cerveau') {
-      setVisibleSystems((v) => ({ ...v, nerveux: true, musculaire: false }));
-      setShellOpacity(0.08);
+      setVisibleSystems({
+        squelette: false,
+        musculaire: false,
+        cardio: false,
+        nerveux: true,
+        respiratoire: false,
+        digestif: false,
+      });
+      setShellOpacity(0.04);
+    } else {
+      setVisibleSystems((prev) => ({
+        ...prev,
+        squelette: true,
+        cardio: true,
+        nerveux: true,
+        respiratoire: true,
+        digestif: true,
+      }));
+      setShellOpacity(0.14);
+      setHeartCutaway(false);
     }
   }, [activePreset]);
 
   useEffect(() => {
     if (sceneRefs.current.scene) {
       sceneRefs.current.scene.background = new THREE.Color(
-        state.profile.theme === 'dark' ? '#0F1A2E' : '#ECF2F7'
+        state.profile.theme === 'dark' ? '#0D1628' : '#EBF1F6'
       );
     }
   }, [state.profile.theme]);
@@ -537,58 +199,88 @@ export function AnatomyViewer3D({
     }
 
     const width = Math.max(260, container.clientWidth);
-    const height = Math.max(280, container.clientHeight);
+    const height = Math.max(300, container.clientHeight);
     renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
     renderer.setSize(width, height);
+    renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    renderer.toneMappingExposure = 1.06;
+    renderer.outputColorSpace = THREE.SRGBColorSpace;
     container.innerHTML = '';
     container.appendChild(renderer.domElement);
     renderer.domElement.className = 'touch-canvas w-full h-full block';
 
     const scene = new THREE.Scene();
-    scene.background = new THREE.Color(state.profile.theme === 'dark' ? '#0F1A2E' : '#ECF2F7');
+    scene.background = new THREE.Color(state.profile.theme === 'dark' ? '#0D1628' : '#EBF1F6');
 
-    const camera = new THREE.PerspectiveCamera(42, width / height, 0.05, 30);
+    // Medical Studio PBR Environment Reflections
+    const pmrem = new THREE.PMREMGenerator(renderer);
+    const roomEnv = new RoomEnvironment();
+    const envTarget = pmrem.fromScene(roomEnv, 0.04);
+    scene.environment = envTarget.texture;
+    scene.environmentIntensity = 0.7;
+
+    const camera = new THREE.PerspectiveCamera(40, width / height, 0.04, 24);
     const preset = ANATOMY_PRESETS[initialPreset];
     camera.position.set(...preset.position);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 0.28;
-    controls.maxDistance = 6.2;
+    controls.minDistance = 0.16;
+    controls.maxDistance = 5.4;
     controls.target.set(...preset.target);
     controls.update();
 
-    // Lights
-    const hemi = new THREE.HemisphereLight('#ffffff', '#64748b', 1.15);
-    const keyLight = new THREE.DirectionalLight('#ffffff', 1.15);
-    keyLight.position.set(2.5, 3.8, 3.2);
-    const fillLight = new THREE.DirectionalLight('#93c5fd', 0.65);
-    fillLight.position.set(-2.2, 1.5, -2.5);
-    scene.add(hemi, keyLight, fillLight);
+    // Soft multi-point medical studio lighting
+    const hemi = new THREE.HemisphereLight('#f8fafc', '#64748b', 0.9);
+    const keyLight = new THREE.DirectionalLight('#fff7ed', 1.35);
+    keyLight.position.set(2.2, 3.6, 3.0);
+    const fillLight = new THREE.DirectionalLight('#dbeafe', 0.72);
+    fillLight.position.set(-2.4, 1.8, 2.0);
+    const rimLight = new THREE.DirectionalLight('#ccfbf1', 0.85);
+    rimLight.position.set(-1.0, 2.6, -2.8);
+    scene.add(hemi, keyLight, fillLight, rimLight);
 
-    // Subtle anatomical podium ring
+    // Clean anatomical plinth ring
     const ring = new THREE.Mesh(
-      new THREE.RingGeometry(0.42, 0.48, 48),
-      new THREE.MeshBasicMaterial({ color: '#0f766e', transparent: true, opacity: 0.24, side: THREE.DoubleSide })
+      new THREE.RingGeometry(0.32, 0.36, 56),
+      new THREE.MeshBasicMaterial({ color: '#0f766e', transparent: true, opacity: 0.25, side: THREE.DoubleSide })
     );
     ring.rotation.x = -Math.PI / 2;
-    ring.position.y = 0.004;
+    ring.position.y = 0.003;
     scene.add(ring);
 
-    const { root, systemGroups, shellMat, heartGroup } = buildHumanAnatomy();
-    scene.add(root);
-    systemGroups.musculaire.visible = false;
+    const mats = createAnatomyMaterials();
+    const shell = buildBodyShell(mats);
+    const squelette = buildSkeletonSystem(mats);
+    const cardioRes = buildCardioSystem(mats);
+    const nerveux = buildNervousSystem(mats);
+    const respiratoire = buildRespiratorySystem(mats);
+    const digestif = buildDigestifSystem(mats);
+    const musculaire = buildMuscularSystem(mats);
+    musculaire.visible = false;
+
+    const systemGroups: Record<AnatomySystem, THREE.Group> = {
+      squelette,
+      musculaire,
+      cardio: cardioRes.group,
+      nerveux,
+      respiratoire,
+      digestif,
+    };
+
+    scene.add(shell, squelette, cardioRes.group, nerveux, respiratoire, digestif, musculaire);
 
     sceneRefs.current = {
       ...sceneRefs.current,
       camera,
       controls,
       systemGroups,
-      shellMat,
-      renderer,
+      shellMat: mats.shell,
+      anteriorShell: cardioRes.anteriorShell,
+      cutawayInterior: cardioRes.cutawayInterior,
+      heartAssembly: cardioRes.heartAssembly,
       scene,
-      heartGroup,
     };
 
     // Raycasting on clean tap (ignore drag > 6px)
@@ -616,7 +308,7 @@ export function AnatomyViewer3D({
         if (systemGroups[sys].visible) candidates.push(...systemGroups[sys].children);
       });
       const hits = raycaster.intersectObjects(candidates, true);
-      const hit = hits.find((h) => h.object.userData.structureId);
+      const hit = hits.find((h) => h.object.visible && h.object.userData.structureId && isAncestorsVisible(h.object));
       if (!hit) return;
 
       const hitId = hit.object.userData.structureId as string;
@@ -653,6 +345,15 @@ export function AnatomyViewer3D({
       }
     };
 
+    const isAncestorsVisible = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
     renderer.domElement.addEventListener('pointerup', onPointerUp);
 
@@ -677,21 +378,23 @@ export function AnatomyViewer3D({
         const lerpAlpha = sceneRefs.current.reducedMotion ? 1 : 0.12;
         camera.position.lerp(sceneRefs.current.desiredPos, lerpAlpha);
         controls.target.lerp(sceneRefs.current.desiredTarget, lerpAlpha);
-        if (camera.position.distanceTo(sceneRefs.current.desiredPos) < 0.015) {
+        if (camera.position.distanceTo(sceneRefs.current.desiredPos) < 0.01) {
           sceneRefs.current.desiredPos = undefined;
           sceneRefs.current.desiredTarget = undefined;
         }
       }
 
-      // Subtle physiological heartbeat when reducedMotion is OFF
-      if (!sceneRefs.current.reducedMotion && sceneRefs.current.heartGroup) {
-        const beat = 1 + Math.pow(Math.sin(elapsed * 3.6), 10) * 0.045;
-        heartGroup.scale.setScalar(beat);
-      } else if (sceneRefs.current.heartGroup) {
-        heartGroup.scale.setScalar(1);
+      // Realistic physiological double-beat (lub-dub) around heart center
+      if (!sceneRefs.current.reducedMotion && sceneRefs.current.heartAssembly) {
+        const cycle = (elapsed * 1.15) % 1;
+        const lub = Math.exp(-Math.pow((cycle - 0.15) / 0.045, 2)) * 0.028;
+        const dub = Math.exp(-Math.pow((cycle - 0.30) / 0.038, 2)) * 0.016;
+        sceneRefs.current.heartAssembly.scale.setScalar(1 + lub + dub);
+      } else if (sceneRefs.current.heartAssembly) {
+        sceneRefs.current.heartAssembly.scale.setScalar(1);
       }
 
-      // Highlight selected structure
+      // Emissive selection highlight
       ALL_SYSTEMS.forEach((sys) => {
         systemGroups[sys].traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
@@ -717,6 +420,10 @@ export function AnatomyViewer3D({
       renderer.domElement.removeEventListener('pointerdown', onPointerDown);
       renderer.domElement.removeEventListener('pointerup', onPointerUp);
       controls.dispose();
+      envTarget.dispose();
+      roomEnv.dispose();
+      pmrem.dispose();
+      mats.dispose();
       scene.traverse((obj) => {
         if ((obj as THREE.Mesh).isMesh) {
           const m = obj as THREE.Mesh;
@@ -734,7 +441,7 @@ export function AnatomyViewer3D({
     const pool = filterChapterId
       ? ANATOMY_STRUCTURES.filter((s) => s.chapterId === filterChapterId)
       : ANATOMY_STRUCTURES.filter((s) =>
-          ['ventricule-gauche', 'valve-mitrale', 'lobe-occipital', 'cervelet', 'foie', 'poumon-droit', 'femur', 'rachis'].includes(s.id)
+          ['ventricule-gauche', 'arteres-coronaires', 'lobe-occipital', 'cervelet', 'foie', 'poumon-droit', 'femur', 'rachis'].includes(s.id)
         );
     const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, 6);
     setTargetQueue(shuffled);
@@ -744,7 +451,8 @@ export function AnatomyViewer3D({
     setLocateMode(true);
     setSelectedId(null);
     setExplode(0);
-    setShellOpacity(0.06);
+    setHeartCutaway(false);
+    setShellOpacity(0.05);
     setVisibleSystems({
       squelette: true,
       musculaire: false,
@@ -779,6 +487,7 @@ export function AnatomyViewer3D({
       digestif: true,
     });
     setExplode(0);
+    setHeartCutaway(false);
     setShellOpacity(0.14);
     setActivePreset('corps');
     setSelectedId(null);
@@ -827,7 +536,24 @@ export function AnatomyViewer3D({
           ))}
         </div>
 
-        <div className="flex items-center gap-2">
+        <div className="flex flex-wrap items-center gap-1.5">
+          {(visibleSystems.cardio || activePreset === 'coeur') && (
+            <button
+              type="button"
+              onClick={() => {
+                setHeartCutaway((c) => !c);
+                if (!heartCutaway && activePreset !== 'coeur') setActivePreset('coeur');
+              }}
+              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold min-h-[36px] transition-colors ${
+                heartCutaway
+                  ? 'bg-rose-600 text-white'
+                  : 'bg-[var(--surface)] border border-rose-500/40 text-rose-600 dark:text-rose-400'
+              }`}
+            >
+              <HeartPulse className="w-3.5 h-3.5" />
+              {heartCutaway ? 'Cœur fermé' : 'Coupe cœur (Valves)'}
+            </button>
+          )}
           <button
             type="button"
             onClick={() => (locateMode ? setLocateMode(false) : startLocateChallenge())}
@@ -903,15 +629,15 @@ export function AnatomyViewer3D({
       {/* Main 3D Stage */}
       <div
         className={`relative rounded-3xl overflow-hidden border border-[var(--border)] bg-[var(--surface)] ${
-          compact ? 'flex-1 min-h-[340px]' : 'h-[56vh] min-h-[360px] max-h-[600px]'
+          compact ? 'flex-1 min-h-[340px]' : 'h-[58vh] min-h-[380px] max-h-[620px]'
         }`}
       >
         <div ref={mountRef} className="w-full h-full" />
 
-        {/* Subtle gesture hint */}
+        {/* Gesture hint */}
         <div className="pointer-events-none absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)]/85 backdrop-blur px-2.5 py-1 text-[11px] font-medium border border-[var(--border)]">
           <ZoomIn className="w-3.5 h-3.5 text-[var(--primary)]" />
-          Pincer pour zoomer · Glisser pour pivoter · Toucher un organe
+          Pincer pour zoomer · Glisser · Toucher un organe
         </div>
 
         {/* Reset camera button */}
