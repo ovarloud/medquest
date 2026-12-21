@@ -3,6 +3,7 @@ import {
   Atom,
   BookOpen,
   Compass,
+  Download,
   Flame,
   Moon,
   Sparkles,
@@ -10,10 +11,12 @@ import {
   User,
   WifiOff,
   CheckCircle2,
+  X,
 } from 'lucide-react';
 import { ALL_CHAPTERS, getChapterById } from './data/chapters';
 import { buildCarModeQuestions, getDueReviewCards } from './lib/gamification';
 import { useProgress } from './lib/progressStore';
+import { usePwaInstall } from './lib/usePwaInstall';
 import { LearningPathView } from './components/LearningPathView';
 import { AnatomyViewer3D } from './components/AnatomyViewer3D';
 import { BiochemistryLab } from './components/BiochemistryLab';
@@ -32,6 +35,7 @@ type Route =
 
 export default function App() {
   const { state, levelInfo, isOnline, offlineReady, recentToast, updateProfileSettings } = useProgress();
+  const { canPromptInstall, isStandalone, isIos, dismissed, triggerInstall, dismissBanner } = usePwaInstall();
   const [route, setRoute] = useState<Route>({ view: 'path' });
 
   const carQuestions = useMemo(
@@ -127,7 +131,16 @@ export default function App() {
             <img src="./icons/icon.svg" alt="MedQuest" className="w-7 h-7 rounded-lg" />
             <span className="font-extrabold text-base tracking-tight">MedQuest</span>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex items-center gap-1.5">
+            {canPromptInstall && (
+              <button
+                type="button"
+                onClick={() => void triggerInstall()}
+                className="inline-flex items-center gap-1 text-[11px] font-bold bg-[var(--primary)] text-white px-2.5 py-1.5 rounded-full min-h-[32px]"
+              >
+                <Download className="w-3.5 h-3.5" /> Installer
+              </button>
+            )}
             <span className="inline-flex items-center gap-1 text-xs font-extrabold text-orange-500 bg-[var(--surface-muted)] px-2.5 py-1 rounded-full">
               <Flame className="w-3.5 h-3.5" /> {state.profile.streakDays}
             </span>
@@ -146,6 +159,41 @@ export default function App() {
         </header>
 
         <main className="flex-1 px-4 sm:px-6 lg:px-8 py-4 sm:py-6 pb-28 md:pb-8">
+          {!isStandalone && !dismissed && (canPromptInstall || isIos) && (
+            <div className="max-w-4xl mx-auto mb-4 rounded-2xl border border-[var(--primary)]/30 bg-[var(--primary-soft)]/70 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-3 min-w-0">
+                <img src="./icons/icon-192.png" alt="MedQuest" className="w-10 h-10 rounded-xl shadow-sm shrink-0" />
+                <div className="min-w-0">
+                  <div className="text-sm font-extrabold leading-tight">Installer MedQuest en plein écran</div>
+                  <div className="text-xs text-[var(--text-muted)] leading-snug mt-0.5">
+                    {canPromptInstall
+                      ? 'Ajoute l’icône sur ton écran d’accueil : plein écran sans navigateur, même hors-ligne.'
+                      : 'Sur iPhone : touche Partager puis « Sur l’écran d’accueil » pour jouer hors-ligne.'}
+                  </div>
+                </div>
+              </div>
+              <div className="flex items-center gap-2 ml-auto">
+                {canPromptInstall && (
+                  <button
+                    type="button"
+                    onClick={() => void triggerInstall()}
+                    className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-bold min-h-[38px]"
+                  >
+                    <Download className="w-3.5 h-3.5" /> Installer l’app
+                  </button>
+                )}
+                <button
+                  type="button"
+                  onClick={dismissBanner}
+                  className="p-2 rounded-xl hover:bg-[var(--surface)]/70 text-[var(--text-muted)]"
+                  aria-label="Fermer la bannière d’installation"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+            </div>
+          )}
+
           {route.view === 'path' && (
             <LearningPathView
               onOpenChapter={(chapterId) => setRoute({ view: 'chapter', chapterId })}

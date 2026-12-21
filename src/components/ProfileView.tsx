@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { BADGES } from '../lib/gamification';
 import { useProgress } from '../lib/progressStore';
+import { usePwaInstall } from '../lib/usePwaInstall';
 import { ALL_CHAPTERS } from '../data/chapters';
 
 export function ProfileView() {
@@ -25,6 +26,7 @@ export function ProfileView() {
     importBackupJson,
     resetAllProgress,
   } = useProgress();
+  const { canPromptInstall, isStandalone, triggerInstall } = usePwaInstall();
 
   const [nameDraft, setNameDraft] = useState(state.profile.displayName);
   const [importText, setImportText] = useState('');
@@ -302,22 +304,41 @@ export function ProfileView() {
 
       {/* Install Guide */}
       <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3 shadow-sm">
-        <h3 className="font-bold text-base inline-flex items-center gap-2">
-          <Smartphone className="w-5 h-5 text-[var(--accent)]" /> Installer sur l’écran d’accueil (hors-ligne)
-        </h3>
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <h3 className="font-bold text-base inline-flex items-center gap-2">
+            <Smartphone className="w-5 h-5 text-[var(--accent)]" /> Installer MedQuest en plein écran
+          </h3>
+          {isStandalone && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-emerald-500/15 px-3 py-1 text-xs font-bold text-emerald-700 dark:text-emerald-300">
+              <CheckCircle2 className="w-3.5 h-3.5" /> Application installée
+            </span>
+          )}
+        </div>
+
+        {canPromptInstall && (
+          <button
+            type="button"
+            onClick={() => void triggerInstall()}
+            className="w-full inline-flex items-center justify-center gap-2 rounded-2xl bg-[var(--primary)] text-white font-bold text-sm py-3.5 px-4 min-h-[48px] shadow-sm hover:bg-[var(--primary-hover)] transition-colors"
+          >
+            <Download className="w-4 h-4" />
+            Installer MedQuest sur cet appareil
+          </button>
+        )}
+
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs leading-relaxed">
+          <div className="rounded-2xl bg-[var(--surface-muted)] p-3.5 space-y-1">
+            <div className="font-bold">Pixel / Android (Chrome)</div>
+            <p className="text-[var(--text-muted)]">
+              1. Touche <strong>Installer MedQuest</strong> ci-dessus (ou le menu <strong>⋮</strong> en haut à droite).<br />
+              2. Choisis <strong>Installer l’application</strong> pour l’ouvrir en plein écran sans barre de navigateur.
+            </p>
+          </div>
           <div className="rounded-2xl bg-[var(--surface-muted)] p-3.5 space-y-1">
             <div className="font-bold">iPhone (Safari)</div>
             <p className="text-[var(--text-muted)]">
               1. Ouvre MedQuest dans Safari puis touche l’icône <strong>Partager</strong>.<br />
               2. Choisis <strong>Sur l’écran d’accueil</strong> pour jouer en plein écran sans connexion.
-            </p>
-          </div>
-          <div className="rounded-2xl bg-[var(--surface-muted)] p-3.5 space-y-1">
-            <div className="font-bold">Tablette Android (Chrome)</div>
-            <p className="text-[var(--text-muted)]">
-              1. Ouvre le menu <strong>⋮</strong> en haut à droite.<br />
-              2. Touche <strong>Installer l’application</strong> ou <strong>Ajouter à l’écran d’accueil</strong>.
             </p>
           </div>
         </div>
