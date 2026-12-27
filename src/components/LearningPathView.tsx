@@ -11,22 +11,28 @@ import {
   Trophy,
 } from 'lucide-react';
 import { ALL_CHAPTERS } from '../data/chapters';
+import { ANATOMY_STRUCTURES } from '../data/anatomyStructures3D';
+import { BODY_REGIONS, DIFFICULTY_META } from '../data/bodyRegions';
+import { computeRegionMastery } from '../lib/gamification';
 import { useProgress } from '../lib/progressStore';
-import type { Subject } from '../types';
+import type { BodyRegionId, DifficultyLevel, Subject } from '../types';
 
 interface LearningPathViewProps {
   onOpenChapter: (chapterId: string) => void;
+  onOpenRegion: (regionId: BodyRegionId, activity?: 'explore' | 'tactile' | 'visual') => void;
   onStartCarMode: () => void;
   onStartReview: () => void;
 }
 
 export function LearningPathView({
   onOpenChapter,
+  onOpenRegion,
   onStartCarMode,
   onStartReview,
 }: LearningPathViewProps) {
-  const { state, levelInfo, dueReviewsCount } = useProgress();
+  const { state, levelInfo, dueReviewsCount, setDifficultyLevel } = useProgress();
   const [filter, setFilter] = useState<'all' | Subject>('all');
+  const difficulty = state.profile.difficultyLevel;
 
   const chapters = useMemo(
     () => (filter === 'all' ? ALL_CHAPTERS : ALL_CHAPTERS.filter((c) => c.subject === filter)),
@@ -74,6 +80,30 @@ export function LearningPathView({
           </div>
         </div>
 
+        {/* Progressive Difficulty Selector */}
+        <div className="mt-4 flex flex-wrap items-center gap-2">
+          <span className="text-[11px] font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
+            Difficulté :
+          </span>
+          <div className="inline-flex flex-wrap gap-1.5">
+            {([1, 2, 3] as DifficultyLevel[]).map((lvl) => (
+              <button
+                key={lvl}
+                type="button"
+                onClick={() => setDifficultyLevel(lvl)}
+                className={`px-3 py-1.5 rounded-full text-[11px] font-bold transition-colors min-h-[32px] ${
+                  difficulty === lvl
+                    ? 'text-white shadow-sm'
+                    : 'bg-[var(--surface-muted)] text-[var(--text-muted)] hover:text-[var(--text)]'
+                }`}
+                style={difficulty === lvl ? { background: DIFFICULTY_META[lvl].badgeColor } : undefined}
+              >
+                Niv. {lvl} · {DIFFICULTY_META[lvl].shortLabel}
+              </button>
+            ))}
+          </div>
+        </div>
+
         {/* XP progress bar */}
         <div className="mt-4 space-y-1.5">
           <div className="flex justify-between text-xs font-semibold text-[var(--text-muted)]">
@@ -90,6 +120,43 @@ export function LearningPathView({
               style={{ width: `${levelInfo.progressPct}%` }}
             />
           </div>
+        </div>
+      </section>
+
+      {/* Anatomie par partie du corps (Os & Organes isolés) */}
+      <section className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 sm:p-5 space-y-3 shadow-sm">
+        <div className="flex flex-wrap items-center justify-between gap-2">
+          <div>
+            <h2 className="text-base font-extrabold">Anatomie par partie du corps (Os & Organes isolés)</h2>
+            <p className="text-xs text-[var(--text-muted)]">
+              Apprends chaque os et chaque organe séparément grâce aux quiz tactiles et visuels.
+            </p>
+          </div>
+          <span className="text-[11px] font-bold px-2.5 py-1 rounded-full bg-[var(--accent-soft)] text-[var(--accent)]">
+            {BODY_REGIONS.length} parties · {ANATOMY_STRUCTURES.length} éléments
+          </span>
+        </div>
+        <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          {BODY_REGIONS.map((region) => {
+            const m = computeRegionMastery(region, state.profile.masteredStructures, difficulty);
+            return (
+              <button
+                key={region.id}
+                type="button"
+                onClick={() => onOpenRegion(region.id, 'explore')}
+                className="text-left rounded-2xl border border-[var(--border)] bg-[var(--surface-muted)]/60 hover:border-[var(--primary)] p-3 space-y-1.5 transition-colors"
+              >
+                <div className="flex items-center justify-between gap-1">
+                  <span className="w-2.5 h-2.5 rounded-full" style={{ background: region.accentColor }} />
+                  <span className="text-[11px] font-extrabold">{m.pct}%</span>
+                </div>
+                <div className="text-xs font-extrabold leading-tight">{region.shortTitle}</div>
+                <div className="h-1.5 rounded-full bg-[var(--surface)] overflow-hidden">
+                  <div className="h-full rounded-full" style={{ width: `${m.pct}%`, background: region.accentColor }} />
+                </div>
+              </button>
+            );
+          })}
         </div>
       </section>
 

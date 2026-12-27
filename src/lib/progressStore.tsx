@@ -1,5 +1,5 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react';
-import type { AppState, ChapterProgress, QuizQuestion, StudyMode, Subject } from '../types';
+import type { AppState, ChapterProgress, DifficultyLevel, QuizQuestion, StudyMode, Subject } from '../types';
 import {
   computeLevelInfo,
   computeMasteryPct,
@@ -23,11 +23,20 @@ function loadInitialState(): AppState {
     if (!parsed || typeof parsed !== 'object' || !parsed.profile) {
       return createInitialState();
     }
+    const baseProfile = createInitialState().profile;
     return {
       version: 1,
       profile: {
-        ...createInitialState().profile,
+        ...baseProfile,
         ...parsed.profile,
+        difficultyLevel:
+          parsed.profile.difficultyLevel === 2 || parsed.profile.difficultyLevel === 3
+            ? parsed.profile.difficultyLevel
+            : 1,
+        discoveredStructures: Array.isArray(parsed.profile.discoveredStructures)
+          ? parsed.profile.discoveredStructures
+          : [],
+        masteredStructures: parsed.profile.masteredStructures ?? {},
       },
       chapterProgress: parsed.chapterProgress ?? {},
       reviewCards: parsed.reviewCards ?? {},
@@ -47,6 +56,9 @@ export interface ProgressContextValue {
   recentToast: { id: string; text: string; xp?: number } | null;
   dismissToast: () => void;
   updateProfileSettings: (patch: Partial<Pick<AppState['profile'], 'displayName' | 'theme' | 'reducedMotion'>>) => void;
+  setDifficultyLevel: (level: DifficultyLevel) => void;
+  recordStructureDiscovered: (structureId: string) => void;
+  recordStructureMastered: (structureId: string, chapterId: string, difficulty: DifficultyLevel) => { xpGained: number; newBadges: string[] };
   markFicheRead: (chapterId: string, subject: Subject) => void;
   markExplorerDone: (chapterId: string, subject: Subject, xpBonus?: number) => void;
   recordLocate3DHit: (chapterId: string) => void;
@@ -199,6 +211,75 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
       }));
     },
     []
+  );
+
+  const setDifficultyLevel = useCallback(
+    (level: DifficultyLevel) => {
+      setState((prev) => ({
+        ...prev,
+        profile: {
+          ...prev.profile,
+          difficultyLevel: level,
+          updatedAt: new Date().toISOString(),
+        },
+      }));
+      const labels: Record<DifficultyLevel, string> = {
+        1: 'Niveau 1 · Découverte activé',
+        2: 'Niveau 2 · Passerelle activé',
+        3: 'Niveau 3 · Prépa Concours activé',
+      };
+      showToast(labels[level]);
+    },
+    [showToast]
+  );
+
+  const recordStructureDiscovered = useCallback(
+    (structureId: string) => {
+      let gained = 0;
+      setState((prev) => {
+        if ((prev.profile.discoveredStructures ?? []).includes(structureId)) return prev;
+        gained = 5;
+        const { next } = applyReward(prev, gained, undefined, (p) => ({
+          ...p,
+          discoveredStructures: [...(p.discoveredStructures ?? []), structureId],
+        }));
+        return next;
+      });
+      if (gained > 0) showToast('Nouvel élément découvert !', gained);
+    },
+    [applyReward, showToast]
+  );
+
+  const recordStructureMastered = useCallback(
+    (structureId: string, chapterId: string, difficulty: DifficultyLevel) => {
+      const xpPerDifficulty = difficulty === 3 ? 25 : difficulty === 2 ? 18 : 12;
+      let newBadges: string[] = [];
+      let xpGained = xpPerDifficulty;
+      setState((prev) => {
+        const prevDiff = prev.profile.masteredStructures?.[structureId] ?? 0;
+        xpGained = difficulty > prevDiff ? xpPerDifficulty : 6;
+        const res = applyReward(
+          prev,
+          xpGained,
+          { chapterId, subject: 'anatomy', mutate: (cur) => ({ ...cur, explorerDone: true }) },
+          (p) => ({
+            ...p,
+            locate3dCorrect: p.locate3dCorrect + 1,
+            discoveredStructures: p.discoveredStructures.includes(structureId)
+              ? p.discoveredStructures
+              : [...p.discoveredStructures, structureId],
+            masteredStructures: {
+              ...(p.masteredStructures ?? {}),
+              [structureId]: Math.max(prevDiff, difficulty) as DifficultyLevel,
+            },
+          })
+        );
+        newBadges = res.newBadges;
+        return res.next;
+      });
+      return { xpGained, newBadges };
+    },
+    [applyReward]
   );
 
   const markFicheRead = useCallback(
@@ -391,6 +472,9 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
       recentToast,
       dismissToast: () => setRecentToast(null),
       updateProfileSettings,
+      setDifficultyLevel,
+      recordStructureDiscovered,
+      recordStructureMastered,
       markFicheRead,
       markExplorerDone,
       recordLocate3DHit,
@@ -409,6 +493,9 @@ export function ProgressProvider({ children }: { children: ReactNode }) {
       offlineReady,
       recentToast,
       updateProfileSettings,
+      setDifficultyLevel,
+      recordStructureDiscovered,
+      recordStructureMastered,
       markFicheRead,
       markExplorerDone,
       recordLocate3DHit,

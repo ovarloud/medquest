@@ -42,6 +42,9 @@ export interface AnatomyMaterialBank {
   adrenal: THREE.MeshStandardMaterial;
   ureter: THREE.MeshStandardMaterial;
   bladder: THREE.MeshPhysicalMaterial;
+  epicardialFat: THREE.MeshStandardMaterial;
+  falciformLigament: THREE.MeshStandardMaterial;
+  taeniaColi: THREE.MeshStandardMaterial;
   dispose: () => void;
 }
 
@@ -745,6 +748,26 @@ export function createAnatomyMaterials(): AnatomyMaterialBank {
         bumpScale: 0.0022,
         roughness: 0.42,
         clearcoat: 0.35,
+      })
+    ),
+    epicardialFat: trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#e5c174',
+        bumpMap: organBump,
+        bumpScale: 0.003,
+        roughness: 0.52,
+      })
+    ),
+    falciformLigament: trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#e8d7c6',
+        roughness: 0.55,
+      })
+    ),
+    taeniaColi: trackMat(
+      new THREE.MeshStandardMaterial({
+        color: '#e2baa2',
+        roughness: 0.5,
       })
     ),
     dispose: () => {

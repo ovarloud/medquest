@@ -1,16 +1,21 @@
 import { describe, expect, it } from 'bun:test';
 import {
   buildCarModeQuestions,
+  buildRegionQuizItems,
   computeLevelInfo,
   computeMasteryPct,
   computeNextReview,
   computeNextStreak,
+  computeRegionMastery,
   createBackupPayload,
   createInitialState,
   evaluateUnlockedBadges,
+  filterQuestionsByDifficulty,
   getDueReviewCards,
   parseAndMergeBackup,
 } from './gamification';
+import { BODY_REGIONS } from '../data/bodyRegions';
+import { ANATOMY_STRUCTURES } from '../data/anatomyStructures3D';
 import type { Chapter, QuizQuestion } from '../types';
 
 const sampleQuestion: QuizQuestion = {
@@ -63,11 +68,18 @@ describe('gamification', () => {
     expect(getDueReviewCards({ q1: right }, later)).toHaveLength(0);
   });
 
-  it('unlocks badges based on progress thresholds', () => {
+  it('unlocks badges based on progress thresholds including regional anatomy', () => {
     const state = createInitialState();
     state.profile.xp = 1200;
     state.profile.streakDays = 7;
     state.profile.carSessionsCompleted = 1;
+    state.profile.discoveredStructures = ANATOMY_STRUCTURES.slice(0, 22).map((s) => s.id);
+    const armBones = ['clavicule', 'scapula', 'humerus', 'radius', 'ulna', 'os-main', 'bassin', 'femur', 'patella', 'tibia', 'fibula', 'os-pied'];
+    for (const b of armBones) state.profile.masteredStructures[b] = 1;
+    // Complete entire tete region
+    const tete = BODY_REGIONS.find((r) => r.id === 'tete')!;
+    for (const s of tete.structureIds) state.profile.masteredStructures[s] = 1;
+
     state.chapterProgress['anat-cardio'] = {
       chapterId: 'anat-cardio',
       subject: 'anatomy',
@@ -86,6 +98,46 @@ describe('gamification', () => {
     expect(badges).toContain('car-rider');
     expect(badges).toContain('boss-first');
     expect(badges).toContain('xp-1000');
+    expect(badges).toContain('body-explorer-20');
+    expect(badges).toContain('bones-collector');
+    expect(badges).toContain('first-region');
+  });
+
+  it('computes region mastery and builds difficulty-adapted quiz items', () => {
+    const arm = BODY_REGIONS.find((r) => r.id === 'membre-sup')!;
+    const empty = computeRegionMastery(arm, {}, 1);
+    expect(empty.pct).toBe(0);
+    expect(empty.totalCount).toBeGreaterThanOrEqual(6);
+
+    const partial = computeRegionMastery(arm, { humerus: 1, radius: 2, ulna: 1 }, 1);
+    expect(partial.masteredCount).toBe(3);
+
+    const lvl2 = computeRegionMastery(arm, { humerus: 1, radius: 2, ulna: 1 }, 2);
+    expect(lvl2.masteredCount).toBe(1);
+
+    const q1 = buildRegionQuizItems('membre-sup', 1, 6, 42);
+    expect(q1).toHaveLength(6);
+    expect(q1[0].prompt).toContain('Touche :');
+    expect(q1[0].choices).toHaveLength(4);
+    expect(q1[0].choices.some((c) => c.id === q1[0].target.id)).toBe(true);
+
+    const q3 = buildRegionQuizItems('coeur', 3, 5, 7);
+    expect(q3).toHaveLength(5);
+    expect(q3[0].hint).toContain('Nom latin :');
+  });
+
+  it('filters chapter questions by difficulty level cleanly', () => {
+    const qs: QuizQuestion[] = [
+      { ...sampleQuestion, id: 'd1a', difficulty: 1 },
+      { ...sampleQuestion, id: 'd1b', difficulty: 1 },
+      { ...sampleQuestion, id: 'd1c', difficulty: 1 },
+      { ...sampleQuestion, id: 'd1d', difficulty: 1 },
+      { ...sampleQuestion, id: 'd2', difficulty: 2 },
+      { ...sampleQuestion, id: 'd3', difficulty: 3 },
+    ];
+    expect(filterQuestionsByDifficulty(qs, 1)).toHaveLength(4);
+    expect(filterQuestionsByDifficulty(qs, 2)).toHaveLength(5);
+    expect(filterQuestionsByDifficulty(qs, 3)).toHaveLength(6);
   });
 
   it('generates balanced Car Mode session prioritizing due reviews', () => {
@@ -154,9 +206,11 @@ describe('gamification', () => {
     expect(qs[0].id).toBe('b3');
   });
 
-  it('exports and merges local JSON backups cleanly', () => {
+  it('exports and merges local JSON backups cleanly including structure mastery', () => {
     const a = createInitialState();
     a.profile.xp = 300;
+    a.profile.discoveredStructures = ['femur'];
+    a.profile.masteredStructures = { femur: 1, humerus: 2 };
     a.chapterProgress['anat-cardio'] = {
       chapterId: 'anat-cardio',
       subject: 'anatomy',
@@ -172,6 +226,8 @@ describe('gamification', () => {
     const b = createInitialState();
     b.profile.xp = 500;
     b.profile.displayName = 'Camille';
+    b.profile.discoveredStructures = ['radius', 'ulna'];
+    b.profile.masteredStructures = { femur: 3, humerus: 1, radius: 1 };
     b.chapterProgress['anat-cardio'] = {
       chapterId: 'anat-cardio',
       subject: 'anatomy',
@@ -187,6 +243,11 @@ describe('gamification', () => {
     const merged = parseAndMergeBackup(a, JSON.stringify(createBackupPayload(b)));
     expect(merged.profile.xp).toBe(500);
     expect(merged.profile.displayName).toBe('Camille');
+    expect(merged.profile.masteredStructures.femur).toBe(3);
+    expect(merged.profile.masteredStructures.humerus).toBe(2);
+    expect(merged.profile.masteredStructures.radius).toBe(1);
+    expect(merged.profile.discoveredStructures).toContain('femur');
+    expect(merged.profile.discoveredStructures).toContain('ulna');
     expect(merged.chapterProgress['anat-cardio'].ficheRead).toBe(true);
     expect(merged.chapterProgress['anat-cardio'].explorerDone).toBe(true);
     expect(merged.chapterProgress['anat-cardio'].bossCleared).toBe(true);

@@ -17,8 +17,11 @@ import { ALL_CHAPTERS, getChapterById } from './data/chapters';
 import { buildCarModeQuestions, getDueReviewCards } from './lib/gamification';
 import { useProgress } from './lib/progressStore';
 import { usePwaInstall } from './lib/usePwaInstall';
+import type { BodyRegionId } from './types';
 import { LearningPathView } from './components/LearningPathView';
 import { AnatomyViewer3D } from './components/AnatomyViewer3D';
+import { BodyRegionsHub } from './components/BodyRegionsHub';
+import { RegionQuizStudio } from './components/RegionQuizStudio';
 import { BiochemistryLab } from './components/BiochemistryLab';
 import { ChapterWorkspace } from './components/ChapterWorkspace';
 import { ProfileView } from './components/ProfileView';
@@ -27,6 +30,7 @@ import { QuizEngine } from './components/QuizEngine';
 type Route =
   | { view: 'path' }
   | { view: 'anatomy' }
+  | { view: 'region'; regionId: BodyRegionId; activity?: 'explore' | 'tactile' | 'visual' }
   | { view: 'biochem' }
   | { view: 'profile' }
   | { view: 'chapter'; chapterId: string }
@@ -37,6 +41,7 @@ export default function App() {
   const { state, levelInfo, isOnline, offlineReady, recentToast, updateProfileSettings } = useProgress();
   const { canPromptInstall, isStandalone, isIos, dismissed, triggerInstall, dismissBanner } = usePwaInstall();
   const [route, setRoute] = useState<Route>({ view: 'path' });
+  const [anatomySubTab, setAnatomySubTab] = useState<'regions' | 'atlas'>('regions');
 
   const carQuestions = useMemo(
     () => (route.view === 'car-mode' ? buildCarModeQuestions(ALL_CHAPTERS, state.reviewCards, 8) : []),
@@ -59,7 +64,9 @@ export default function App() {
   ];
 
   const isNavActive = (id: (typeof navItems)[number]['id']) =>
-    route.view === id || (id === 'path' && (route.view === 'chapter' || route.view === 'car-mode' || route.view === 'review'));
+    route.view === id ||
+    (id === 'anatomy' && route.view === 'region') ||
+    (id === 'path' && (route.view === 'chapter' || route.view === 'car-mode' || route.view === 'review'));
 
   return (
     <div className="min-h-screen flex flex-col md:flex-row bg-[var(--bg)] text-[var(--text)]">
@@ -197,21 +204,68 @@ export default function App() {
           {route.view === 'path' && (
             <LearningPathView
               onOpenChapter={(chapterId) => setRoute({ view: 'chapter', chapterId })}
+              onOpenRegion={(regionId, activity) => setRoute({ view: 'region', regionId, activity })}
               onStartCarMode={() => setRoute({ view: 'car-mode' })}
               onStartReview={() => setRoute({ view: 'review' })}
             />
           )}
 
           {route.view === 'anatomy' && (
-            <div className="max-w-5xl mx-auto space-y-3">
-              <div>
-                <h1 className="text-2xl font-extrabold">Atlas Anatomique 3D</h1>
-                <p className="text-sm text-[var(--text-muted)]">
-                  Zoome jusqu’aux valves du cœur et aux lobes du cerveau, explore en vue éclatée ou joue à « Pointe en 3D ».
-                </p>
+            <div className="max-w-5xl mx-auto space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div>
+                  <h1 className="text-2xl font-extrabold">Anatomie Interactive</h1>
+                  <p className="text-sm text-[var(--text-muted)]">
+                    Apprends chaque os et chaque organe isolément, par partie du corps et à ton rythme.
+                  </p>
+                </div>
+                <div className="inline-flex bg-[var(--surface-muted)] p-1 rounded-2xl self-start">
+                  <button
+                    type="button"
+                    onClick={() => setAnatomySubTab('regions')}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold min-h-[38px] ${
+                      anatomySubTab === 'regions'
+                        ? 'bg-[var(--surface)] text-[var(--primary)] shadow-sm'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    Par partie du corps
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setAnatomySubTab('atlas')}
+                    className={`px-3.5 py-2 rounded-xl text-xs font-bold min-h-[38px] ${
+                      anatomySubTab === 'atlas'
+                        ? 'bg-[var(--surface)] text-[var(--primary)] shadow-sm'
+                        : 'text-[var(--text-muted)]'
+                    }`}
+                  >
+                    Atlas 3D libre
+                  </button>
+                </div>
               </div>
-              <AnatomyViewer3D onOpenChapter={(chapterId) => setRoute({ view: 'chapter', chapterId })} />
+
+              {anatomySubTab === 'regions' ? (
+                <BodyRegionsHub
+                  onOpenRegion={(regionId, activity) => setRoute({ view: 'region', regionId, activity })}
+                />
+              ) : (
+                <AnatomyViewer3D onOpenChapter={(chapterId) => setRoute({ view: 'chapter', chapterId })} />
+              )}
             </div>
+          )}
+
+          {route.view === 'region' && (
+            <RegionQuizStudio
+              regionId={route.regionId}
+              initialActivity={route.activity ?? 'explore'}
+              onBack={() => {
+                setAnatomySubTab('regions');
+                setRoute({ view: 'anatomy' });
+              }}
+              onOpenRegion={(nextId, activity) => setRoute({ view: 'region', regionId: nextId, activity })}
+              onOpenChapter={(chapterId) => setRoute({ view: 'chapter', chapterId })}
+            />
           )}
 
           {route.view === 'biochem' && (

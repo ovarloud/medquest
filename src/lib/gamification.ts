@@ -1,14 +1,20 @@
 import type {
+  AnatomyStructure3D,
   AppState,
   BadgeDef,
+  BodyRegionDef,
+  BodyRegionId,
   Chapter,
   ChapterProgress,
+  DifficultyLevel,
   LocalBackupPayload,
   QuizQuestion,
   RankDef,
   ReviewCard,
   UserProfile,
 } from '../types';
+import { ANATOMY_STRUCTURES } from '../data/anatomyStructures3D';
+import { BODY_REGIONS } from '../data/bodyRegions';
 
 export const RANKS: RankDef[] = [
   { level: 1, title: 'Terminale Curieuse', minXp: 0 },
@@ -32,6 +38,9 @@ export const BADGES: BadgeDef[] = [
   { id: 'anat-half', title: 'Cap Anatomie', description: 'Maîtriser 3 chapitres d’Anatomie à ≥ 70 %.', color: '#0369A1', icon: 'heart' },
   { id: 'bio-half', title: 'Cap Biochimie', description: 'Maîtriser 3 chapitres de Biochimie à ≥ 70 %.', color: '#0D9488', icon: 'flask' },
   { id: 'xp-1000', title: 'Cap des 1 000 XP', description: 'Cumuler 1 000 XP au total.', color: '#CA8A04', icon: 'award' },
+  { id: 'first-region', title: 'Partie Maîtrisée', description: 'Maîtriser 100 % d’une partie du corps.', color: '#059669', icon: 'compass' },
+  { id: 'bones-collector', title: 'Maître des Os', description: 'Connaître au moins 12 os du squelette.', color: '#0284C7', icon: 'bone' },
+  { id: 'body-explorer-20', title: 'Cartographe du Corps', description: 'Découvrir 20 os ou organes distincts.', color: '#7C3AED', icon: 'sparkles' },
 ];
 
 export function computeLevelInfo(xp: number): {
@@ -154,7 +163,109 @@ export function evaluateUnlockedBadges(
   if (bioMastered >= 3) next.add('bio-half');
   if (profile.xp >= 1000) next.add('xp-1000');
 
+  const discoveredCount = (profile.discoveredStructures ?? []).length;
+  if (discoveredCount >= 20) next.add('body-explorer-20');
+
+  const masteredMap = profile.masteredStructures ?? {};
+  const masteredBones = ANATOMY_STRUCTURES.filter(
+    (s) => s.category === 'os' && (masteredMap[s.id] ?? 0) >= 1
+  ).length;
+  if (masteredBones >= 12) next.add('bones-collector');
+
+  const anyRegionComplete = BODY_REGIONS.some(
+    (r) => r.structureIds.length > 0 && r.structureIds.every((id) => (masteredMap[id] ?? 0) >= 1)
+  );
+  if (anyRegionComplete) next.add('first-region');
+
   return Array.from(next);
+}
+
+export function computeRegionMastery(
+  region: BodyRegionDef,
+  masteredStructures: Record<string, DifficultyLevel> | undefined,
+  difficulty: DifficultyLevel = 1
+): { masteredCount: number; totalCount: number; pct: number } {
+  const map = masteredStructures ?? {};
+  const eligible = region.structureIds.filter((id) => {
+    const s = ANATOMY_STRUCTURES.find((st) => st.id === id);
+    return s && s.minDifficulty <= difficulty;
+  });
+  const totalCount = eligible.length || region.structureIds.length;
+  const targetIds = eligible.length > 0 ? eligible : region.structureIds;
+  const masteredCount = targetIds.filter((id) => (map[id] ?? 0) >= difficulty).length;
+  const pct = totalCount > 0 ? Math.round((masteredCount / totalCount) * 100) : 0;
+  return { masteredCount, totalCount, pct };
+}
+
+export function filterQuestionsByDifficulty(
+  questions: QuizQuestion[],
+  difficulty: DifficultyLevel
+): QuizQuestion[] {
+  if (difficulty === 3) return questions;
+  const filtered = questions.filter((q) => q.difficulty <= difficulty);
+  return filtered.length >= 4 ? filtered : questions;
+}
+
+export interface RegionQuizItem {
+  target: AnatomyStructure3D;
+  prompt: string;
+  hint: string;
+  choices: AnatomyStructure3D[];
+}
+
+export function buildRegionQuizItems(
+  regionId: BodyRegionId,
+  difficulty: DifficultyLevel,
+  maxItems = 8,
+  seed = 1
+): RegionQuizItem[] {
+  const regionStructures = ANATOMY_STRUCTURES.filter(
+    (s) => s.regionId === regionId && s.minDifficulty <= difficulty
+  );
+  const pool =
+    regionStructures.length >= 3
+      ? regionStructures
+      : ANATOMY_STRUCTURES.filter((s) => s.regionId === regionId);
+
+  const deterministicShuffle = <T,>(arr: T[], s: number): T[] => {
+    const copy = [...arr];
+    let state = s >>> 0;
+    for (let i = copy.length - 1; i > 0; i--) {
+      state = (state * 1664525 + 1013904223) >>> 0;
+      const j = state % (i + 1);
+      [copy[i], copy[j]] = [copy[j], copy[i]];
+    }
+    return copy;
+  };
+
+  const ordered = deterministicShuffle(pool, seed + difficulty * 97).slice(0, maxItems);
+  return ordered.map((target, idx) => {
+    const distractorsSameRegion = pool.filter((s) => s.id !== target.id);
+    const extraDistractors = ANATOMY_STRUCTURES.filter(
+      (s) => s.id !== target.id && s.category === target.category && s.regionId !== regionId
+    );
+    const distractorCandidates = deterministicShuffle(
+      distractorsSameRegion.length >= 3 ? distractorsSameRegion : [...distractorsSameRegion, ...extraDistractors],
+      seed + idx * 31
+    ).slice(0, 3);
+
+    const choices = deterministicShuffle([target, ...distractorCandidates], seed + idx * 53);
+
+    const prompt =
+      difficulty === 1
+        ? `Touche : ${target.name}`
+        : difficulty === 2
+          ? target.role
+          : `${target.passTip}`;
+    const hint =
+      difficulty === 1
+        ? target.simpleHint
+        : difficulty === 2
+          ? `Indice : ${target.simpleHint}`
+          : `Nom latin : ${target.latinName} · ${target.category === 'os' ? 'Os' : target.category === 'muscle' ? 'Muscle' : target.category === 'vaisseau' ? 'Vaisseau' : 'Organe'}`;
+
+    return { target, prompt, hint, choices };
+  });
 }
 
 export function buildCarModeQuestions(
@@ -216,6 +327,9 @@ export function createInitialState(): AppState {
       badges: [],
       reducedMotion: false,
       theme: 'light',
+      difficultyLevel: 1,
+      discoveredStructures: [],
+      masteredStructures: {},
       totalQuestionsAnswered: 0,
       totalCorrectAnswers: 0,
       carSessionsCompleted: 0,
@@ -287,6 +401,12 @@ export function parseAndMergeBackup(current: AppState, rawJson: string): AppStat
     .slice(0, 120);
 
   const mergedXp = Math.max(current.profile.xp, incoming.profile?.xp ?? 0);
+  const mergedMastered: Record<string, DifficultyLevel> = { ...(current.profile.masteredStructures ?? {}) };
+  for (const [sid, lvl] of Object.entries(incoming.profile?.masteredStructures ?? {})) {
+    const safeLvl = (lvl === 3 ? 3 : lvl === 2 ? 2 : 1) as DifficultyLevel;
+    mergedMastered[sid] = Math.max(mergedMastered[sid] ?? 0, safeLvl) as DifficultyLevel;
+  }
+
   const mergedProfile: UserProfile = {
     ...current.profile,
     displayName: incoming.profile?.displayName || current.profile.displayName,
@@ -298,6 +418,11 @@ export function parseAndMergeBackup(current: AppState, rawJson: string): AppStat
         ? incoming.profile.lastStudyDate
         : current.profile.lastStudyDate,
     badges: Array.from(new Set([...current.profile.badges, ...(incoming.profile?.badges ?? [])])),
+    difficultyLevel: current.profile.difficultyLevel ?? 1,
+    discoveredStructures: Array.from(
+      new Set([...(current.profile.discoveredStructures ?? []), ...(incoming.profile?.discoveredStructures ?? [])])
+    ),
+    masteredStructures: mergedMastered,
     totalQuestionsAnswered: Math.max(
       current.profile.totalQuestionsAnswered,
       incoming.profile?.totalQuestionsAnswered ?? 0

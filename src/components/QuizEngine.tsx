@@ -354,14 +354,25 @@ export function QuizEngine({
   );
 }
 
-export function buildChapterQuizProps(chapter: Chapter, mode: 'quiz' | 'boss') {
+export function buildChapterQuizProps(chapter: Chapter, mode: 'quiz' | 'boss', difficulty: 1 | 2 | 3 = 1) {
+  const pool =
+    difficulty === 3
+      ? chapter.questions
+      : (() => {
+          const filtered = chapter.questions.filter((q) => q.difficulty <= difficulty);
+          return filtered.length >= 4 ? filtered : chapter.questions;
+        })();
   const qs =
     mode === 'boss'
-      ? [...chapter.questions].sort((a, b) => b.difficulty - a.difficulty).slice(0, 7)
-      : chapter.questions;
+      ? [...pool].sort((a, b) => b.difficulty - a.difficulty).slice(0, 7)
+      : pool;
+  const diffLabel = difficulty === 1 ? 'Découverte' : difficulty === 2 ? 'Passerelle' : 'Concours PASS';
   return {
     title: mode === 'boss' ? `Boss : ${chapter.shortTitle}` : `Quiz : ${chapter.shortTitle}`,
-    subtitle: mode === 'boss' ? 'Atteins 70 % pour valider le chapitre !' : `${qs.length} questions type PASS/LAS`,
+    subtitle:
+      mode === 'boss'
+        ? `${diffLabel} · Atteins 70 % pour valider !`
+        : `${diffLabel} · ${qs.length} questions`,
     chapterId: chapter.id,
     subject: chapter.subject,
     mode,

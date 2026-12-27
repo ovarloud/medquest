@@ -6,6 +6,8 @@ import {
   BookOpen,
   CheckCircle2,
   Eye,
+  Focus,
+  Ghost,
   HeartPulse,
   Layers,
   RotateCcw,
@@ -15,7 +17,8 @@ import {
   ZoomIn,
 } from 'lucide-react';
 import { ANATOMY_PRESETS, ANATOMY_STRUCTURES, SYSTEM_META } from '../data/anatomyStructures3D';
-import type { AnatomyPresetId, AnatomyStructure3D, AnatomySystem } from '../types';
+import { DIFFICULTY_META, getRegionById } from '../data/bodyRegions';
+import type { AnatomyPresetId, AnatomyStructure3D, AnatomySystem, BodyRegionId } from '../types';
 import { useProgress } from '../lib/progressStore';
 import { createAnatomyMaterials } from '../three/proceduralTextures';
 import { buildBodyShell, buildSkeletonSystem } from '../three/buildBodyAndSkeleton';
@@ -27,10 +30,18 @@ import {
   buildRespiratorySystem,
 } from '../three/buildOrgans';
 
+export type IsolationMode = 'none' | 'ghost' | 'solo';
+
 interface AnatomyViewer3DProps {
   initialPreset?: AnatomyPresetId;
+  regionId?: BodyRegionId;
   filterChapterId?: string;
   compact?: boolean;
+  controlledSelectedId?: string | null;
+  isolationModeOverride?: IsolationMode;
+  hideInternalControls?: boolean;
+  disableLocateButton?: boolean;
+  onStructureTap?: (structure: AnatomyStructure3D) => void;
   onOpenChapter?: (chapterId: string) => void;
 }
 
@@ -43,32 +54,63 @@ const ALL_SYSTEMS: AnatomySystem[] = [
   'digestif',
 ];
 
+function getInitialVisibility(preset: AnatomyPresetId, regionId?: BodyRegionId): Record<AnatomySystem, boolean> {
+  if (regionId) {
+    const region = getRegionById(regionId);
+    return {
+      squelette: region.systems.includes('squelette'),
+      musculaire: region.systems.includes('musculaire'),
+      cardio: region.systems.includes('cardio'),
+      nerveux: region.systems.includes('nerveux'),
+      respiratoire: region.systems.includes('respiratoire'),
+      digestif: region.systems.includes('digestif'),
+    };
+  }
+  if (preset === 'coeur') {
+    return { squelette: false, musculaire: false, cardio: true, nerveux: false, respiratoire: false, digestif: false };
+  }
+  if (preset === 'cerveau') {
+    return { squelette: false, musculaire: false, cardio: false, nerveux: true, respiratoire: false, digestif: false };
+  }
+  if (preset === 'membre-sup' || preset === 'membre-inf') {
+    return { squelette: true, musculaire: true, cardio: false, nerveux: false, respiratoire: false, digestif: false };
+  }
+  return { squelette: true, musculaire: false, cardio: true, nerveux: true, respiratoire: true, digestif: true };
+}
+
 export function AnatomyViewer3D({
   initialPreset = 'corps',
+  regionId,
   filterChapterId,
   compact = false,
+  controlledSelectedId,
+  isolationModeOverride,
+  hideInternalControls = false,
+  disableLocateButton = false,
+  onStructureTap,
   onOpenChapter,
 }: AnatomyViewer3DProps) {
-  const { state, recordLocate3DHit, markExplorerDone } = useProgress();
+  const { state, recordLocate3DHit, recordStructureDiscovered, markExplorerDone } = useProgress();
   const mountRef = useRef<HTMLDivElement | null>(null);
+  const startPreset = regionId ? getRegionById(regionId).preset : initialPreset;
 
-  const [visibleSystems, setVisibleSystems] = useState<Record<AnatomySystem, boolean>>({
-    squelette: true,
-    musculaire: false,
-    cardio: true,
-    nerveux: true,
-    respiratoire: true,
-    digestif: true,
-  });
+  const [visibleSystems, setVisibleSystems] = useState<Record<AnatomySystem, boolean>>(() =>
+    getInitialVisibility(startPreset, regionId)
+  );
   const [explode, setExplode] = useState(0);
-  const [shellOpacity, setShellOpacity] = useState(0.14);
-  const [activePreset, setActivePreset] = useState<AnatomyPresetId>(initialPreset);
+  const [shellOpacity, setShellOpacity] = useState(regionId ? 0.08 : 0.14);
+  const [activePreset, setActivePreset] = useState<AnatomyPresetId>(startPreset);
   const [heartCutaway, setHeartCutaway] = useState(false);
-  const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [internalSelectedId, setInternalSelectedId] = useState<string | null>(null);
+  const [internalIsolation, setInternalIsolation] = useState<IsolationMode>('ghost');
   const [webglError, setWebglError] = useState(false);
-  const [controlsOpen, setControlsOpen] = useState(!compact);
+  const [controlsOpen, setControlsOpen] = useState(!compact && !hideInternalControls);
 
-  // "Pointe en 3D" game mode
+  const selectedId = controlledSelectedId !== undefined ? controlledSelectedId : internalSelectedId;
+  const isolationMode = isolationModeOverride ?? internalIsolation;
+  const difficulty = state.profile.difficultyLevel;
+
+  // "Pointe en 3D" standalone game mode
   const [locateMode, setLocateMode] = useState(false);
   const [targetQueue, setTargetQueue] = useState<AnatomyStructure3D[]>([]);
   const [targetIdx, setTargetIdx] = useState(0);
@@ -88,9 +130,13 @@ export function AnatomyViewer3D({
     anteriorShell?: THREE.Group;
     cutawayInterior?: THREE.Group;
     heartAssembly?: THREE.Group;
+    flightStartPos?: THREE.Vector3;
+    flightStartTarget?: THREE.Vector3;
     desiredPos?: THREE.Vector3;
     desiredTarget?: THREE.Vector3;
+    flightProgress?: number;
     selectedId?: string | null;
+    isolationMode?: IsolationMode;
     locateMode?: boolean;
     currentTarget?: AnatomyStructure3D | null;
     reducedMotion?: boolean;
@@ -99,12 +145,54 @@ export function AnatomyViewer3D({
 
   const currentTarget = locateMode ? targetQueue[targetIdx] ?? null : null;
 
+  const flyTo = (pos: [number, number, number], target: [number, number, number]) => {
+    const cam = sceneRefs.current.camera;
+    const ctrl = sceneRefs.current.controls;
+    if (!cam || !ctrl) return;
+    sceneRefs.current.flightStartPos = cam.position.clone();
+    sceneRefs.current.flightStartTarget = ctrl.target.clone();
+    sceneRefs.current.desiredPos = new THREE.Vector3(...pos);
+    sceneRefs.current.desiredTarget = new THREE.Vector3(...target);
+    sceneRefs.current.flightProgress = sceneRefs.current.reducedMotion ? 1 : 0;
+  };
+
   useEffect(() => {
     sceneRefs.current.selectedId = selectedId;
+    sceneRefs.current.isolationMode = isolationMode;
     sceneRefs.current.locateMode = locateMode;
     sceneRefs.current.currentTarget = currentTarget;
     sceneRefs.current.reducedMotion = state.profile.reducedMotion;
-  }, [selectedId, locateMode, currentTarget, state.profile.reducedMotion]);
+  }, [selectedId, isolationMode, locateMode, currentTarget, state.profile.reducedMotion]);
+
+  // Auto-fly camera to controlledSelectedId when parent changes it (visual/tactile quizzes)
+  useEffect(() => {
+    if (!controlledSelectedId) return;
+    const struct = ANATOMY_STRUCTURES.find((s) => s.id === controlledSelectedId);
+    if (!struct) return;
+    if (struct.id === 'valve-mitrale' || struct.id === 'valve-tricuspide' || struct.id === 'valve-aortique') {
+      setHeartCutaway(true);
+    }
+    setVisibleSystems((prev) => ({ ...prev, [struct.system]: true }));
+    const distScale = isolationMode === 'solo' ? 0.58 : 0.85;
+    flyTo(
+      [
+        struct.focusTarget[0] + struct.cameraOffset[0] * distScale,
+        struct.focusTarget[1] + struct.cameraOffset[1] * distScale,
+        struct.focusTarget[2] + struct.cameraOffset[2] * distScale,
+      ],
+      struct.focusTarget
+    );
+  }, [controlledSelectedId, isolationMode]);
+
+  useEffect(() => {
+    if (regionId) {
+      const reg = getRegionById(regionId);
+      setActivePreset(reg.preset);
+      setVisibleSystems(getInitialVisibility(reg.preset, regionId));
+      setShellOpacity(0.06);
+      setHeartCutaway(false);
+    }
+  }, [regionId]);
 
   useEffect(() => {
     const groups = sceneRefs.current.systemGroups;
@@ -116,10 +204,10 @@ export function AnatomyViewer3D({
 
   useEffect(() => {
     if (sceneRefs.current.shellMat) {
-      sceneRefs.current.shellMat.opacity = shellOpacity;
-      sceneRefs.current.shellMat.visible = shellOpacity > 0.01;
+      sceneRefs.current.shellMat.opacity = isolationMode === 'solo' && selectedId ? 0 : shellOpacity;
+      sceneRefs.current.shellMat.visible = shellOpacity > 0.01 && !(isolationMode === 'solo' && selectedId);
     }
-  }, [shellOpacity]);
+  }, [shellOpacity, isolationMode, selectedId]);
 
   useEffect(() => {
     const { anteriorShell, cutawayInterior } = sceneRefs.current;
@@ -141,41 +229,25 @@ export function AnatomyViewer3D({
 
   useEffect(() => {
     const preset = ANATOMY_PRESETS[activePreset];
-    if (!preset || !sceneRefs.current.camera) return;
-    sceneRefs.current.desiredPos = new THREE.Vector3(...preset.position);
-    sceneRefs.current.desiredTarget = new THREE.Vector3(...preset.target);
-    if (activePreset === 'coeur') {
-      setVisibleSystems({
-        squelette: false,
-        musculaire: false,
-        cardio: true,
-        nerveux: false,
-        respiratoire: false,
-        digestif: false,
-      });
-      setShellOpacity(0.0);
-    } else if (activePreset === 'cerveau') {
-      setVisibleSystems({
-        squelette: false,
-        musculaire: false,
-        cardio: false,
-        nerveux: true,
-        respiratoire: false,
-        digestif: false,
-      });
-      setShellOpacity(0.04);
-    } else {
-      setVisibleSystems((prev) => ({
-        ...prev,
-        squelette: true,
-        cardio: true,
-        nerveux: true,
-        respiratoire: true,
-        digestif: true,
-      }));
-      setShellOpacity(0.14);
-      setHeartCutaway(false);
+    if (!preset) return;
+    flyTo(preset.position, preset.target);
+    if (!regionId) {
+      if (activePreset === 'coeur') {
+        setVisibleSystems({ squelette: false, musculaire: false, cardio: true, nerveux: false, respiratoire: false, digestif: false });
+        setShellOpacity(0.0);
+      } else if (activePreset === 'cerveau') {
+        setVisibleSystems({ squelette: false, musculaire: false, cardio: false, nerveux: true, respiratoire: false, digestif: false });
+        setShellOpacity(0.04);
+      } else if (activePreset === 'membre-sup' || activePreset === 'membre-inf') {
+        setVisibleSystems({ squelette: true, musculaire: true, cardio: false, nerveux: false, respiratoire: false, digestif: false });
+        setShellOpacity(0.08);
+      } else if (activePreset === 'corps') {
+        setVisibleSystems({ squelette: true, musculaire: false, cardio: true, nerveux: true, respiratoire: true, digestif: true });
+        setShellOpacity(0.14);
+        setHeartCutaway(false);
+      }
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [activePreset]);
 
   useEffect(() => {
@@ -212,36 +284,33 @@ export function AnatomyViewer3D({
     const scene = new THREE.Scene();
     scene.background = new THREE.Color(state.profile.theme === 'dark' ? '#0D1628' : '#EBF1F6');
 
-    // Medical Studio PBR Environment Reflections
     const pmrem = new THREE.PMREMGenerator(renderer);
     const roomEnv = new RoomEnvironment();
     const envTarget = pmrem.fromScene(roomEnv, 0.04);
     scene.environment = envTarget.texture;
-    scene.environmentIntensity = 0.7;
+    scene.environmentIntensity = 0.72;
 
     const camera = new THREE.PerspectiveCamera(40, width / height, 0.04, 24);
-    const preset = ANATOMY_PRESETS[initialPreset];
+    const preset = ANATOMY_PRESETS[startPreset];
     camera.position.set(...preset.position);
 
     const controls = new OrbitControls(camera, renderer.domElement);
     controls.enableDamping = true;
     controls.dampingFactor = 0.08;
-    controls.minDistance = 0.16;
+    controls.minDistance = 0.14;
     controls.maxDistance = 5.4;
     controls.target.set(...preset.target);
     controls.update();
 
-    // Soft multi-point medical studio lighting
-    const hemi = new THREE.HemisphereLight('#f8fafc', '#64748b', 0.9);
-    const keyLight = new THREE.DirectionalLight('#fff7ed', 1.35);
+    const hemi = new THREE.HemisphereLight('#f8fafc', '#64748b', 0.92);
+    const keyLight = new THREE.DirectionalLight('#fff7ed', 1.38);
     keyLight.position.set(2.2, 3.6, 3.0);
-    const fillLight = new THREE.DirectionalLight('#dbeafe', 0.72);
+    const fillLight = new THREE.DirectionalLight('#dbeafe', 0.76);
     fillLight.position.set(-2.4, 1.8, 2.0);
-    const rimLight = new THREE.DirectionalLight('#ccfbf1', 0.85);
+    const rimLight = new THREE.DirectionalLight('#ccfbf1', 0.88);
     rimLight.position.set(-1.0, 2.6, -2.8);
     scene.add(hemi, keyLight, fillLight, rimLight);
 
-    // Clean anatomical plinth ring
     const ring = new THREE.Mesh(
       new THREE.RingGeometry(0.32, 0.36, 56),
       new THREE.MeshBasicMaterial({ color: '#0f766e', transparent: true, opacity: 0.25, side: THREE.DoubleSide })
@@ -258,7 +327,6 @@ export function AnatomyViewer3D({
     const respiratoire = buildRespiratorySystem(mats);
     const digestif = buildDigestifSystem(mats);
     const musculaire = buildMuscularSystem(mats);
-    musculaire.visible = false;
 
     const systemGroups: Record<AnatomySystem, THREE.Group> = {
       squelette,
@@ -268,6 +336,27 @@ export function AnatomyViewer3D({
       respiratoire,
       digestif,
     };
+
+    const initialVis = getInitialVisibility(startPreset, regionId);
+    ALL_SYSTEMS.forEach((sys) => {
+      systemGroups[sys].visible = initialVis[sys];
+    });
+
+    // Save original material props once for clean, glitch-free ghost/solo isolation
+    ALL_SYSTEMS.forEach((sys) => {
+      systemGroups[sys].traverse((obj) => {
+        if ((obj as THREE.Mesh).isMesh) {
+          const mesh = obj as THREE.Mesh;
+          const m = mesh.material as THREE.MeshStandardMaterial;
+          if (m) {
+            mesh.userData.origOpacity = m.opacity;
+            mesh.userData.origTransparent = m.transparent;
+            mesh.userData.origDepthWrite = m.depthWrite;
+            mesh.userData.origVisible = mesh.visible;
+          }
+        }
+      });
+    });
 
     scene.add(shell, squelette, cardioRes.group, nerveux, respiratoire, digestif, musculaire);
 
@@ -283,7 +372,15 @@ export function AnatomyViewer3D({
       scene,
     };
 
-    // Raycasting on clean tap (ignore drag > 6px)
+    const isAncestorsVisible = (obj: THREE.Object3D): boolean => {
+      let cur: THREE.Object3D | null = obj;
+      while (cur) {
+        if (!cur.visible) return false;
+        cur = cur.parent;
+      }
+      return true;
+    };
+
     const raycaster = new THREE.Raycaster();
     const pointer = new THREE.Vector2();
     let downX = 0;
@@ -308,12 +405,21 @@ export function AnatomyViewer3D({
         if (systemGroups[sys].visible) candidates.push(...systemGroups[sys].children);
       });
       const hits = raycaster.intersectObjects(candidates, true);
-      const hit = hits.find((h) => h.object.visible && h.object.userData.structureId && isAncestorsVisible(h.object));
+      const hit = hits.find(
+        (h) => h.object.visible && h.object.userData.structureId && isAncestorsVisible(h.object)
+      );
       if (!hit) return;
 
       const hitId = hit.object.userData.structureId as string;
       const struct = ANATOMY_STRUCTURES.find((s) => s.id === hitId);
       if (!struct) return;
+
+      recordStructureDiscovered(struct.id);
+
+      if (onStructureTap) {
+        onStructureTap(struct);
+        return;
+      }
 
       if (sceneRefs.current.locateMode && sceneRefs.current.currentTarget) {
         const tgt = sceneRefs.current.currentTarget;
@@ -321,7 +427,7 @@ export function AnatomyViewer3D({
           setLocateFeedback({ ok: true, text: `Bravo ! C’est bien : ${tgt.name} (+15 XP).` });
           setLocateScore((s) => s + 1);
           recordLocate3DHit(tgt.chapterId);
-          setSelectedId(hitId);
+          setInternalSelectedId(hitId);
           window.setTimeout(() => {
             setTargetIdx((idx) => idx + 1);
             setLocateFeedback(null);
@@ -329,29 +435,22 @@ export function AnatomyViewer3D({
         } else {
           setLocateFeedback({
             ok: false,
-            text: `Pas encore : tu as touché « ${struct.name} ». Indice : système ${SYSTEM_META[tgt.system].label.toLowerCase()}.`,
+            text: `Tu as touché « ${struct.name} ». Indice : ${tgt.simpleHint}`,
           });
-          setSelectedId(hitId);
+          setInternalSelectedId(hitId);
         }
       } else {
-        setSelectedId(hitId);
+        setInternalSelectedId(hitId);
         markExplorerDone(struct.chapterId, 'anatomy', 25);
-        sceneRefs.current.desiredTarget = new THREE.Vector3(...struct.focusTarget);
-        sceneRefs.current.desiredPos = new THREE.Vector3(
-          struct.focusTarget[0] + struct.cameraOffset[0],
-          struct.focusTarget[1] + struct.cameraOffset[1],
-          struct.focusTarget[2] + struct.cameraOffset[2]
+        flyTo(
+          [
+            struct.focusTarget[0] + struct.cameraOffset[0] * 0.9,
+            struct.focusTarget[1] + struct.cameraOffset[1] * 0.9,
+            struct.focusTarget[2] + struct.cameraOffset[2] * 0.9,
+          ],
+          struct.focusTarget
         );
       }
-    };
-
-    const isAncestorsVisible = (obj: THREE.Object3D): boolean => {
-      let cur: THREE.Object3D | null = obj;
-      while (cur) {
-        if (!cur.visible) return false;
-        cur = cur.parent;
-      }
-      return true;
     };
 
     renderer.domElement.addEventListener('pointerdown', onPointerDown);
@@ -370,21 +469,32 @@ export function AnatomyViewer3D({
     let raf = 0;
     const clock = new THREE.Clock();
 
+    const easeOutCubic = (t: number) => 1 - Math.pow(1 - t, 3);
+
     const animate = () => {
       raf = requestAnimationFrame(animate);
-      const elapsed = clock.getElapsedTime();
+      const dt = Math.min(0.05, clock.getDelta());
+      const elapsed = clock.elapsedTime;
 
-      if (sceneRefs.current.desiredPos && sceneRefs.current.desiredTarget) {
-        const lerpAlpha = sceneRefs.current.reducedMotion ? 1 : 0.12;
-        camera.position.lerp(sceneRefs.current.desiredPos, lerpAlpha);
-        controls.target.lerp(sceneRefs.current.desiredTarget, lerpAlpha);
-        if (camera.position.distanceTo(sceneRefs.current.desiredPos) < 0.01) {
+      // Dynamic cubic-eased camera flight
+      if (
+        sceneRefs.current.desiredPos &&
+        sceneRefs.current.desiredTarget &&
+        sceneRefs.current.flightStartPos &&
+        sceneRefs.current.flightStartTarget
+      ) {
+        const nextP = Math.min(1, (sceneRefs.current.flightProgress ?? 0) + (sceneRefs.current.reducedMotion ? 1 : dt * 1.9));
+        sceneRefs.current.flightProgress = nextP;
+        const e = easeOutCubic(nextP);
+        camera.position.lerpVectors(sceneRefs.current.flightStartPos, sceneRefs.current.desiredPos, e);
+        controls.target.lerpVectors(sceneRefs.current.flightStartTarget, sceneRefs.current.desiredTarget, e);
+        if (nextP >= 1) {
           sceneRefs.current.desiredPos = undefined;
           sceneRefs.current.desiredTarget = undefined;
         }
       }
 
-      // Realistic physiological double-beat (lub-dub) around heart center
+      // Physiological lub-dub heartbeat
       if (!sceneRefs.current.reducedMotion && sceneRefs.current.heartAssembly) {
         const cycle = (elapsed * 1.15) % 1;
         const lub = Math.exp(-Math.pow((cycle - 0.15) / 0.045, 2)) * 0.028;
@@ -394,16 +504,46 @@ export function AnatomyViewer3D({
         sceneRefs.current.heartAssembly.scale.setScalar(1);
       }
 
-      // Emissive selection highlight
+      // Strict per-structure isolation (solo / ghost / none) + emissive highlight
+      const selId = sceneRefs.current.selectedId;
+      const isoMode = sceneRefs.current.isolationMode ?? 'none';
+
       ALL_SYSTEMS.forEach((sys) => {
         systemGroups[sys].traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
             const mat = mesh.material as THREE.MeshStandardMaterial;
+            const isSel = Boolean(selId) && mesh.userData.structureId === selId;
+            const origOpacity = (mesh.userData.origOpacity as number) ?? 1;
+            const origTransparent = (mesh.userData.origTransparent as boolean) ?? false;
+            const origDepthWrite = (mesh.userData.origDepthWrite as boolean) ?? true;
+
+            if (selId && isoMode === 'solo') {
+              mesh.visible = isSel;
+              if (mat) {
+                mat.opacity = origOpacity;
+                mat.transparent = origTransparent;
+                mat.depthWrite = origDepthWrite;
+              }
+            } else if (selId && isoMode === 'ghost') {
+              mesh.visible = true;
+              if (mat) {
+                mat.opacity = isSel ? 1 : 0.11;
+                mat.transparent = isSel ? origTransparent : true;
+                mat.depthWrite = isSel ? origDepthWrite : false;
+              }
+            } else {
+              mesh.visible = true;
+              if (mat) {
+                mat.opacity = origOpacity;
+                mat.transparent = origTransparent;
+                mat.depthWrite = origDepthWrite;
+              }
+            }
+
             if (mat && 'emissive' in mat) {
-              const isSel = mesh.userData.structureId === sceneRefs.current.selectedId;
               mat.emissive.set(isSel ? '#0f766e' : '#000000');
-              mat.emissiveIntensity = isSel ? 0.55 : 0;
+              mat.emissiveIntensity = isSel ? 0.38 : 0;
             }
           }
         });
@@ -439,30 +579,22 @@ export function AnatomyViewer3D({
 
   const startLocateChallenge = () => {
     const pool = filterChapterId
-      ? ANATOMY_STRUCTURES.filter((s) => s.chapterId === filterChapterId)
-      : ANATOMY_STRUCTURES.filter((s) =>
-          ['ventricule-gauche', 'arteres-coronaires', 'lobe-occipital', 'cervelet', 'foie', 'poumon-droit', 'femur', 'rachis'].includes(s.id)
-        );
+      ? ANATOMY_STRUCTURES.filter((s) => s.chapterId === filterChapterId && s.minDifficulty <= difficulty)
+      : ANATOMY_STRUCTURES.filter((s) => s.minDifficulty <= difficulty);
     const shuffled = [...pool].sort(() => Math.random() - 0.5).slice(0, 6);
     setTargetQueue(shuffled);
     setTargetIdx(0);
     setLocateScore(0);
     setLocateFeedback(null);
     setLocateMode(true);
-    setSelectedId(null);
+    setInternalSelectedId(null);
+    setInternalIsolation('none');
     setExplode(0);
     setHeartCutaway(false);
     setShellOpacity(0.05);
-    setVisibleSystems({
-      squelette: true,
-      musculaire: false,
-      cardio: true,
-      nerveux: true,
-      respiratoire: true,
-      digestif: true,
-    });
     if (shuffled[0]) {
       setActivePreset(shuffled[0].preset);
+      setVisibleSystems(getInitialVisibility(shuffled[0].preset, shuffled[0].regionId));
     }
   };
 
@@ -478,19 +610,13 @@ export function AnatomyViewer3D({
   };
 
   const resetAllSystems = () => {
-    setVisibleSystems({
-      squelette: true,
-      musculaire: false,
-      cardio: true,
-      nerveux: true,
-      respiratoire: true,
-      digestif: true,
-    });
+    setVisibleSystems(getInitialVisibility(regionId ? getRegionById(regionId).preset : 'corps', regionId));
     setExplode(0);
     setHeartCutaway(false);
-    setShellOpacity(0.14);
-    setActivePreset('corps');
-    setSelectedId(null);
+    setShellOpacity(regionId ? 0.06 : 0.14);
+    setActivePreset(regionId ? getRegionById(regionId).preset : 'corps');
+    if (controlledSelectedId === undefined) setInternalSelectedId(null);
+    if (isolationModeOverride === undefined) setInternalIsolation('ghost');
   };
 
   if (webglError) {
@@ -498,17 +624,8 @@ export function AnatomyViewer3D({
       <div className="rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-5 space-y-3">
         <h3 className="font-semibold text-base">Atlas anatomique interactif</h3>
         <p className="text-sm text-[var(--text-muted)]">
-          La vue 3D interactive n’est pas disponible sur cet appareil, mais tu peux explorer toutes les structures et leurs repères PASS/LAS ci-dessous.
+          La vue 3D n’est pas disponible sur cet appareil : passe sur la <strong>Planche illustrée HD</strong> pour zoomer et isoler chaque os et organe !
         </p>
-        <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
-          {ANATOMY_STRUCTURES.filter((s) => !filterChapterId || s.chapterId === filterChapterId).map((s) => (
-            <div key={s.id} className="rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] p-3">
-              <div className="font-medium text-sm">{s.name}</div>
-              <div className="text-xs italic text-[var(--text-muted)]">{s.latinName}</div>
-              <p className="text-xs mt-1">{s.role}</p>
-            </div>
-          ))}
-        </div>
       </div>
     );
   }
@@ -516,88 +633,97 @@ export function AnatomyViewer3D({
   const locateFinished = locateMode && targetQueue.length > 0 && targetIdx >= targetQueue.length;
 
   return (
-    <div className={`flex flex-col ${compact ? 'h-full min-h-[380px]' : 'gap-3'}`}>
-      {/* Top Action & Preset Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
-        <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 max-w-full">
-          {(Object.keys(ANATOMY_PRESETS) as AnatomyPresetId[]).map((pid) => (
-            <button
-              key={pid}
-              type="button"
-              onClick={() => setActivePreset(pid)}
-              className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors min-h-[36px] ${
-                activePreset === pid
-                  ? 'bg-[var(--primary)] text-white'
-                  : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] hover:bg-[var(--surface-muted)]'
-              }`}
-            >
-              {ANATOMY_PRESETS[pid].label}
-            </button>
-          ))}
-        </div>
+    <div className={`flex flex-col ${compact ? 'gap-2' : 'gap-2.5'}`}>
+      {/* Preset & Action Bar */}
+      {!hideInternalControls && (
+        <div className="flex flex-wrap items-center justify-between gap-2 mb-1">
+          <div className="flex items-center gap-1.5 overflow-x-auto pb-0.5 max-w-full">
+            {(Object.keys(ANATOMY_PRESETS) as AnatomyPresetId[]).map((pid) => (
+              <button
+                key={pid}
+                type="button"
+                onClick={() => {
+                  setActivePreset(pid);
+                  setInternalSelectedId(null);
+                }}
+                className={`px-3 py-1.5 rounded-full text-xs font-semibold whitespace-nowrap transition-colors min-h-[36px] ${
+                  activePreset === pid
+                    ? 'bg-[var(--primary)] text-white'
+                    : 'bg-[var(--surface)] border border-[var(--border)] text-[var(--text)] hover:bg-[var(--surface-muted)]'
+                }`}
+              >
+                {ANATOMY_PRESETS[pid].label}
+              </button>
+            ))}
+          </div>
 
-        <div className="flex flex-wrap items-center gap-1.5">
-          {(visibleSystems.cardio || activePreset === 'coeur') && (
+          <div className="flex flex-wrap items-center gap-1.5">
+            {(visibleSystems.cardio || activePreset === 'coeur') && (
+              <button
+                type="button"
+                onClick={() => {
+                  setHeartCutaway((c) => !c);
+                  if (!heartCutaway && activePreset !== 'coeur') setActivePreset('coeur');
+                }}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold min-h-[36px] transition-colors ${
+                  heartCutaway
+                    ? 'bg-rose-600 text-white'
+                    : 'bg-[var(--surface)] border border-rose-500/40 text-rose-600 dark:text-rose-400'
+                }`}
+              >
+                <HeartPulse className="w-3.5 h-3.5" />
+                {heartCutaway ? 'Cœur fermé' : 'Coupe cœur'}
+              </button>
+            )}
+            {!disableLocateButton && (
+              <button
+                type="button"
+                onClick={() => (locateMode ? setLocateMode(false) : startLocateChallenge())}
+                className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold min-h-[36px] transition-colors ${
+                  locateMode ? 'bg-[var(--danger)] text-white' : 'bg-[var(--accent)] text-white hover:opacity-90'
+                }`}
+              >
+                <Target className="w-3.5 h-3.5" />
+                {locateMode ? 'Quitter le défi' : 'Pointe en 3D'}
+              </button>
+            )}
             <button
               type="button"
-              onClick={() => {
-                setHeartCutaway((c) => !c);
-                if (!heartCutaway && activePreset !== 'coeur') setActivePreset('coeur');
-              }}
-              className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold min-h-[36px] transition-colors ${
-                heartCutaway
-                  ? 'bg-rose-600 text-white'
-                  : 'bg-[var(--surface)] border border-rose-500/40 text-rose-600 dark:text-rose-400'
-              }`}
+              onClick={() => setControlsOpen((o) => !o)}
+              className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[var(--border)] bg-[var(--surface)] min-h-[36px]"
+              aria-label="Afficher ou masquer les calques"
             >
-              <HeartPulse className="w-3.5 h-3.5" />
-              {heartCutaway ? 'Cœur fermé' : 'Coupe cœur (Valves)'}
+              <Layers className="w-3.5 h-3.5" />
+              Calques
             </button>
-          )}
-          <button
-            type="button"
-            onClick={() => (locateMode ? setLocateMode(false) : startLocateChallenge())}
-            className={`inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full text-xs font-semibold min-h-[36px] transition-colors ${
-              locateMode
-                ? 'bg-[var(--danger)] text-white'
-                : 'bg-[var(--accent)] text-white hover:opacity-90'
-            }`}
-          >
-            <Target className="w-3.5 h-3.5" />
-            {locateMode ? 'Quitter le défi' : 'Pointe en 3D'}
-          </button>
-          <button
-            type="button"
-            onClick={() => setControlsOpen((o) => !o)}
-            className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-xs font-medium border border-[var(--border)] bg-[var(--surface)] min-h-[36px]"
-            aria-label="Afficher ou masquer les calques"
-          >
-            <Layers className="w-3.5 h-3.5" />
-            Calques
-          </button>
+          </div>
         </div>
-      </div>
+      )}
 
-      {/* Locate Mode Banner */}
+      {/* Standalone Locate Challenge Banner */}
       {locateMode && !locateFinished && currentTarget && (
-        <div className="mb-2 rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
+        <div className="mb-1 rounded-2xl border border-[var(--accent)]/40 bg-[var(--accent-soft)] px-4 py-3 flex flex-wrap items-center justify-between gap-2">
           <div>
             <div className="text-[11px] uppercase tracking-wider font-bold text-[var(--accent)]">
-              Défi Pointe en 3D · Question {targetIdx + 1}/{targetQueue.length}
+              {DIFFICULTY_META[difficulty].shortLabel} · Question {targetIdx + 1}/{targetQueue.length}
             </div>
             <div className="text-sm sm:text-base font-bold mt-0.5">
-              Touche : <span className="underline decoration-2">{currentTarget.name}</span>
+              {difficulty === 1
+                ? `Touche : ${currentTarget.name}`
+                : difficulty === 2
+                  ? currentTarget.role
+                  : currentTarget.passTip}
             </div>
           </div>
           <div className="text-xs font-semibold px-3 py-1 rounded-full bg-[var(--surface)] border border-[var(--border)]">
-            Score : {locateScore}/{targetQueue.length}
+            {locateScore}/{targetQueue.length}
           </div>
         </div>
       )}
 
       {locateFeedback && (
         <div
-          className={`mb-2 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-medium flex items-center gap-2 ${
+          className={`mb-1 rounded-xl px-3.5 py-2 text-xs sm:text-sm font-medium flex items-center gap-2 ${
             locateFeedback.ok
               ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 border border-emerald-500/30'
               : 'bg-amber-500/15 text-amber-800 dark:text-amber-300 border border-amber-500/30'
@@ -609,12 +735,12 @@ export function AnatomyViewer3D({
       )}
 
       {locateFinished && (
-        <div className="mb-2 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="mb-1 rounded-2xl border border-emerald-500/30 bg-emerald-500/10 p-4 flex flex-wrap items-center justify-between gap-3">
           <div>
             <div className="font-bold text-sm sm:text-base">
-              Défi 3D terminé : {locateScore}/{targetQueue.length} structures trouvées !
+              Défi 3D terminé : {locateScore}/{targetQueue.length} trouvés !
             </div>
-            <div className="text-xs text-[var(--text-muted)]">+{locateScore * 15} XP ajoutés à ton profil.</div>
+            <div className="text-xs text-[var(--text-muted)]">+{locateScore * 15} XP ajoutés.</div>
           </div>
           <button
             type="button"
@@ -629,39 +755,62 @@ export function AnatomyViewer3D({
       {/* Main 3D Stage */}
       <div
         className={`relative rounded-3xl overflow-hidden border border-[var(--border)] bg-[var(--surface)] ${
-          compact ? 'flex-1 min-h-[340px]' : 'h-[58vh] min-h-[380px] max-h-[620px]'
+          compact ? 'h-[390px] sm:h-[440px]' : 'h-[58vh] min-h-[380px] max-h-[620px]'
         }`}
       >
         <div ref={mountRef} className="w-full h-full" />
 
-        {/* Gesture hint */}
+        {/* Subtle gesture hint */}
         <div className="pointer-events-none absolute top-3 left-3 inline-flex items-center gap-1.5 rounded-full bg-[var(--surface)]/85 backdrop-blur px-2.5 py-1 text-[11px] font-medium border border-[var(--border)]">
           <ZoomIn className="w-3.5 h-3.5 text-[var(--primary)]" />
-          Pincer pour zoomer · Glisser · Toucher un organe
+          Pincer · Pivoter · Toucher un os ou organe
         </div>
 
-        {/* Reset camera button */}
-        <button
-          type="button"
-          onClick={resetAllSystems}
-          className="absolute top-3 right-3 p-2 rounded-full bg-[var(--surface)]/90 backdrop-blur border border-[var(--border)] shadow-sm hover:bg-[var(--surface-muted)]"
-          title="Réinitialiser la vue"
-        >
-          <RotateCcw className="w-4 h-4" />
-        </button>
+        {/* Top right quick buttons: Heart cutaway + Reset */}
+        <div className="absolute top-3 right-3 flex items-center gap-1.5">
+          {hideInternalControls && (regionId === 'coeur' || visibleSystems.cardio) && (
+            <button
+              type="button"
+              onClick={() => setHeartCutaway((c) => !c)}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full text-[11px] font-bold backdrop-blur border shadow-sm ${
+                heartCutaway
+                  ? 'bg-rose-600 text-white border-rose-500'
+                  : 'bg-[var(--surface)]/90 text-rose-600 dark:text-rose-400 border-[var(--border)]'
+              }`}
+            >
+              <HeartPulse className="w-3.5 h-3.5" />
+              {heartCutaway ? 'Fermé' : 'Coupe'}
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={resetAllSystems}
+            className="p-2 rounded-full bg-[var(--surface)]/90 backdrop-blur border border-[var(--border)] shadow-sm hover:bg-[var(--surface-muted)]"
+            title="Réinitialiser la vue"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+        </div>
 
-        {/* Floating Structure Card */}
-        {selectedStructure && (
+        {/* Floating Individual Structure Detail Card (hidden when parent quiz handles UI) */}
+        {!onStructureTap && selectedStructure && (
           <div className="absolute bottom-3 left-3 right-3 sm:left-auto sm:w-80 rounded-2xl border border-[var(--border)] bg-[var(--surface)]/95 backdrop-blur p-3.5 shadow-lg">
             <div className="flex items-start justify-between gap-2">
               <div>
-                <div className="flex items-center gap-1.5">
+                <div className="flex flex-wrap items-center gap-1.5">
                   <span
                     className="w-2.5 h-2.5 rounded-full"
                     style={{ background: SYSTEM_META[selectedStructure.system].color }}
                   />
-                  <span className="text-[11px] font-semibold uppercase tracking-wide text-[var(--text-muted)]">
-                    {SYSTEM_META[selectedStructure.system].label}
+                  <span className="text-[10px] font-bold uppercase tracking-wide text-[var(--text-muted)]">
+                    {selectedStructure.category === 'os'
+                      ? 'Os'
+                      : selectedStructure.category === 'muscle'
+                        ? 'Muscle'
+                        : selectedStructure.category === 'vaisseau'
+                          ? 'Vaisseau'
+                          : 'Organe'}{' '}
+                    · {SYSTEM_META[selectedStructure.system].shortLabel}
                   </span>
                 </div>
                 <h4 className="font-bold text-sm sm:text-base leading-tight mt-0.5">{selectedStructure.name}</h4>
@@ -669,17 +818,55 @@ export function AnatomyViewer3D({
               </div>
               <button
                 type="button"
-                onClick={() => setSelectedId(null)}
+                onClick={() => setInternalSelectedId(null)}
                 className="p-1 rounded-lg hover:bg-[var(--surface-muted)]"
                 aria-label="Fermer la fiche"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
-            <p className="text-xs mt-2 leading-relaxed">{selectedStructure.role}</p>
-            <div className="mt-2 rounded-xl bg-[var(--primary-soft)]/70 px-2.5 py-2 text-[11px] leading-snug">
-              <strong className="text-[var(--primary)]">Repère PASS :</strong> {selectedStructure.passTip}
+
+            {/* Individual Isolation Mode Switcher */}
+            <div className="mt-2.5 grid grid-cols-3 gap-1 bg-[var(--surface-muted)] p-1 rounded-xl">
+              {(
+                [
+                  { id: 'solo', label: 'Seul 360°', icon: Focus },
+                  { id: 'ghost', label: 'Contexte', icon: Ghost },
+                  { id: 'none', label: 'Tout voir', icon: Eye },
+                ] as const
+              ).map(({ id, label, icon: Icon }) => (
+                <button
+                  key={id}
+                  type="button"
+                  onClick={() => setInternalIsolation(id)}
+                  className={`py-1.5 rounded-lg text-[10px] font-bold inline-flex items-center justify-center gap-1 transition-colors ${
+                    internalIsolation === id
+                      ? 'bg-[var(--surface)] text-[var(--primary)] shadow-sm'
+                      : 'text-[var(--text-muted)]'
+                  }`}
+                >
+                  <Icon className="w-3 h-3" /> {label}
+                </button>
+              ))}
             </div>
+
+            {/* Difficulty-adapted explanation */}
+            <div className="mt-2.5 space-y-1.5 text-xs leading-relaxed">
+              <p>
+                <strong>Où le repérer :</strong> {selectedStructure.simpleHint}
+              </p>
+              {difficulty >= 2 && (
+                <p>
+                  <strong>Rôle :</strong> {selectedStructure.role}
+                </p>
+              )}
+              {difficulty >= 3 && (
+                <div className="rounded-xl bg-[var(--primary-soft)]/70 px-2.5 py-2 text-[11px] leading-snug">
+                  <strong className="text-[var(--primary)]">Concours PASS :</strong> {selectedStructure.passTip}
+                </div>
+              )}
+            </div>
+
             {onOpenChapter && (
               <button
                 type="button"
@@ -695,8 +882,8 @@ export function AnatomyViewer3D({
       </div>
 
       {/* Layer Controls Drawer */}
-      {controlsOpen && (
-        <div className="mt-2 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-3">
+      {!hideInternalControls && controlsOpen && (
+        <div className="mt-1 rounded-2xl border border-[var(--border)] bg-[var(--surface)] p-3.5 space-y-3">
           <div className="flex flex-wrap gap-1.5">
             {ALL_SYSTEMS.map((sys) => {
               const active = visibleSystems[sys];

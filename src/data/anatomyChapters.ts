@@ -12,7 +12,7 @@ export const ANATOMY_CHAPTERS: Chapter[] = [
     accentColor: '#0284C7',
     iconName: 'bone',
     anatomyFocusPreset: 'corps',
-    linkedStructureIds: ['crane', 'rachis', 'sternum-cotes', 'humerus', 'bassin', 'femur', 'tibia'],
+    linkedStructureIds: ['crane', 'mandibule', 'vertebres-cervicales', 'vertebres-thoraciques', 'vertebres-lombales', 'sacrum', 'sternum', 'cotes', 'clavicule', 'scapula', 'humerus', 'radius', 'ulna', 'os-main', 'bassin', 'femur', 'patella', 'tibia', 'fibula', 'os-pied'],
     sheet: {
       summary:
         'Le squelette humain compte 206 os chez l’adulte, répartis en squelette axial (crâne, rachis, cage thoracique) et appendiculaire (ceintures et membres).',
@@ -815,7 +815,7 @@ export const ANATOMY_CHAPTERS: Chapter[] = [
     accentColor: '#0D9488',
     iconName: 'layers',
     anatomyFocusPreset: 'abdomen',
-    linkedStructureIds: ['foie', 'estomac', 'intestins', 'reins'],
+    linkedStructureIds: ['oesophage', 'foie', 'vesicule-biliaire', 'estomac', 'pancreas', 'rate', 'intestin-grele', 'colon', 'rein-droit', 'rein-gauche', 'ureteres', 'vessie'],
     sheet: {
       summary:
         'L’abdomen réunit le tube digestif, ses glandes annexes (foie, vésicule biliaire, pancréas) et en arrière, dans le rétropéritoine, les deux reins responsables de l’épuration sanguine.',

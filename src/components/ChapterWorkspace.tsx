@@ -43,7 +43,7 @@ export function ChapterWorkspace({ chapter, onBack, onOpenChapter }: ChapterWork
         />
       );
     }
-    const quizProps = buildChapterQuizProps(chapter, activeMode);
+    const quizProps = buildChapterQuizProps(chapter, activeMode, state.profile.difficultyLevel);
     return <QuizEngine {...quizProps} onClose={() => setActiveMode('none')} />;
   }
 

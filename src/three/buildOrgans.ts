@@ -21,35 +21,31 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
 
   const heartAssembly = new THREE.Group();
   heartAssembly.name = 'heart-assembly';
-  // Positioned anatomically in middle mediastinum, tilted downward/forward/left
   const H = new THREE.Vector3(0.022, 1.248, 0.048);
   heartAssembly.position.copy(H);
 
-  // Anterior wall group (can fade/hide during "Coupe cœur (Valves)")
   const anteriorShell = new THREE.Group();
   anteriorShell.name = 'heart-anterior-shell';
   const cutawayInterior = new THREE.Group();
   cutawayInterior.name = 'heart-cutaway-interior';
   cutawayInterior.visible = false;
 
-  // ---- VENTRICULE GAUCHE (épais, forme l'apex du cœur) ----
+  // ---- VENTRICULE GAUCHE (épais, apex incliné à gauche) ----
   const lvMat = cloneMat(mats.heartMuscleLv);
   const lvGeo = createSculptedBlob(
     0.036,
     0.056,
     0.038,
     (v) => {
-      // Taper down to realistic cardiac apex pointing left/anterior/down
       if (v.y < 0) {
         const t = Math.min(1, -v.y / 0.056);
         v.x = v.x * (1 - t * 0.56) + t * 0.026;
         v.z = v.z * (1 - t * 0.52) + t * 0.014;
       }
-      // Slight indentation on septal face
       if (v.x < 0) v.x *= 0.85;
     },
-    28,
-    24
+    30,
+    26
   );
   const lvMesh = new THREE.Mesh(lvGeo, lvMat);
   lvMesh.position.set(0.028, -0.028, -0.002);
@@ -57,7 +53,7 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
   tagObject(lvMesh, 'ventricule-gauche', 'cardio');
   anteriorShell.add(lvMesh);
 
-  // ---- VENTRICULE DROIT (plus antérieur et triangulaire) ----
+  // ---- VENTRICULE DROIT ----
   const rvMat = cloneMat(mats.heartMuscleRv);
   const rvGeo = createSculptedBlob(
     0.034,
@@ -69,13 +65,12 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
         v.x = v.x * (1 - t * 0.58) + t * 0.022;
         v.z *= 1 - t * 0.52;
       }
-      // Infundibulum taper up toward pulmonary trunk
       if (v.y > 0.015 && v.x > -0.01) {
         v.x += (v.y - 0.015) * 0.25;
       }
     },
-    28,
-    22
+    30,
+    24
   );
   const rvMesh = new THREE.Mesh(rvGeo, rvMat);
   rvMesh.position.set(-0.002, -0.026, 0.022);
@@ -83,54 +78,61 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
   tagObject(rvMesh, 'ventricule-droit', 'cardio');
   anteriorShell.add(rvMesh);
 
+  // Subtle epicardial fat cushion hugging interventricular groove (medical realism)
+  const fatMat = cloneMat(mats.epicardialFat);
+  const fatGroove = new THREE.Mesh(
+    createVariableTube(
+      [
+        new THREE.Vector3(0.013, 0.014, 0.034),
+        new THREE.Vector3(0.019, -0.012, 0.044),
+        new THREE.Vector3(0.030, -0.042, 0.043),
+      ],
+      (t) => 0.0068 - t * 0.0032,
+      16,
+      8
+    ),
+    fatMat
+  );
+  tagObject(fatGroove, 'arteres-coronaires', 'cardio');
+  anteriorShell.add(fatGroove);
+
   // ---- ATRIUM DROIT + AURICULE ----
   const raGroup = new THREE.Group();
   const raMat = cloneMat(mats.heartAtriumR);
   const raBody = new THREE.Mesh(
     createSculptedBlob(0.028, 0.032, 0.026, (v) => {
-      if (v.z > 0.01 && v.y > 0) v.x += 0.008; // right auricle wrap
-    }, 22, 18),
+      if (v.z > 0.01 && v.y > 0) v.x += 0.008;
+    }, 24, 20),
     raMat
   );
   raBody.position.set(-0.034, 0.018, 0.006);
-  const rAuricle = new THREE.Mesh(
-    createSculptedBlob(0.018, 0.013, 0.016, () => {}, 16, 12),
-    raMat
-  );
+  const rAuricle = new THREE.Mesh(createSculptedBlob(0.018, 0.013, 0.016, () => {}, 16, 12), raMat);
   rAuricle.position.set(-0.022, 0.028, 0.024);
   raGroup.add(raBody, rAuricle);
   tagObject(raGroup, 'oreillette-droite', 'cardio');
   heartAssembly.add(raGroup);
 
-  // ---- ATRIUM GAUCHE + AURICULE (face postérieure) ----
+  // ---- ATRIUM GAUCHE + AURICULE ----
   const laGroup = new THREE.Group();
   const laMat = cloneMat(mats.heartAtriumL);
-  const laBody = new THREE.Mesh(
-    createSculptedBlob(0.030, 0.026, 0.024, () => {}, 22, 18),
-    laMat
-  );
+  const laBody = new THREE.Mesh(createSculptedBlob(0.030, 0.026, 0.024, () => {}, 24, 20), laMat);
   laBody.position.set(0.024, 0.024, -0.024);
-  const lAuricle = new THREE.Mesh(
-    createSculptedBlob(0.016, 0.012, 0.014, () => {}, 16, 12),
-    laMat
-  );
+  const lAuricle = new THREE.Mesh(createSculptedBlob(0.016, 0.012, 0.014, () => {}, 16, 12), laMat);
   lAuricle.position.set(0.044, 0.028, 0.006);
   laGroup.add(laBody, lAuricle);
   tagObject(laGroup, 'oreillette-gauche', 'cardio');
   heartAssembly.add(laGroup);
 
-  // ---- INTERIOR CUTAWAY (exposed when "Coupe cœur" is active) ----
-  // Posterior muscular back shell showing thick LV wall vs thin RV wall (wide enough to enclose both valves)
+  // ---- INTERIOR CUTAWAY (exposed when "Coupe cœur (Valves)" is active) ----
   const backShell = new THREE.Mesh(
     new THREE.SphereGeometry(0.068, 28, 22, Math.PI, Math.PI),
-    mats.heartInterior
+    cloneMat(mats.heartInterior)
   );
   backShell.position.set(0.006, -0.018, -0.004);
   backShell.scale.set(1.06, 1.15, 0.80);
   backShell.rotation.z = 0.22;
   cutawayInterior.add(backShell);
 
-  // Outer muscular rim framing the cutaway cleanly
   const cutawayRim = new THREE.Mesh(
     new THREE.TorusGeometry(0.064, 0.0065, 10, 32),
     cloneMat(mats.heartMuscleLv)
@@ -140,7 +142,6 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
   cutawayRim.rotation.z = 0.22;
   cutawayInterior.add(cutawayRim);
 
-  // Thick interventricular septum separating LV and RV
   const septum = new THREE.Mesh(
     createLoftedGeometry(
       [
@@ -155,16 +156,12 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
   );
   cutawayInterior.add(septum);
 
-  // Helper to build realistic multi-leaflet valves with chordae tendineae
-  const makeAVValve = (
-    pos: THREE.Vector3,
-    leaflets: number,
-    radius: number,
-    id: string
-  ) => {
+  const makeAVValve = (pos: THREE.Vector3, leaflets: number, radius: number, id: string) => {
     const g = new THREE.Group();
     g.position.copy(pos);
     const vMat = cloneMat(mats.valveLeaflet);
+    const cMat = cloneMat(mats.chordae);
+    const pMat = cloneMat(mats.heartMuscleLv);
     const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, 0.0032, 8, 22), vMat);
     ring.rotation.x = Math.PI / 2 - 0.18;
     g.add(ring);
@@ -180,16 +177,14 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
       cusp.position.set(Math.cos(a) * radius * 0.22, -0.009, Math.sin(a) * radius * 0.22);
       g.add(cusp);
 
-      // Chordae tendineae descending to papillary muscles (kept cleanly inside chamber)
       for (const offset of [-0.18, 0.18]) {
         const chordPts = [
           new THREE.Vector3(Math.cos(a + offset) * radius * 0.45, -0.015, Math.sin(a + offset) * radius * 0.45),
           new THREE.Vector3(Math.cos(a) * radius * 0.56, -0.034, Math.sin(a) * radius * 0.38),
         ];
-        g.add(new THREE.Mesh(createVariableTube(chordPts, () => 0.001, 6, 4), mats.chordae));
+        g.add(new THREE.Mesh(createVariableTube(chordPts, () => 0.001, 6, 4), cMat));
       }
-      // Papillary muscle cone
-      const pap = new THREE.Mesh(new THREE.ConeGeometry(0.005, 0.017, 8), mats.heartMuscleLv);
+      const pap = new THREE.Mesh(new THREE.ConeGeometry(0.005, 0.017, 8), pMat);
       pap.position.set(Math.cos(a) * radius * 0.58, -0.042, Math.sin(a) * radius * 0.40);
       g.add(pap);
     }
@@ -198,15 +193,9 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
     return g;
   };
 
-  // Valve mitrale (2 cuspides - LEFT)
-  const mitralValve = makeAVValve(new THREE.Vector3(0.028, 0.006, 0.008), 2, 0.0155, 'valve-mitrale');
-  cutawayInterior.add(mitralValve);
+  cutawayInterior.add(makeAVValve(new THREE.Vector3(0.028, 0.006, 0.008), 2, 0.0155, 'valve-mitrale'));
+  cutawayInterior.add(makeAVValve(new THREE.Vector3(-0.015, 0.002, 0.012), 3, 0.016, 'valve-tricuspide'));
 
-  // Valve tricuspide (3 cuspides - RIGHT)
-  const tricuspidValve = makeAVValve(new THREE.Vector3(-0.015, 0.002, 0.012), 3, 0.016, 'valve-tricuspide');
-  cutawayInterior.add(tricuspidValve);
-
-  // Valve aortique (3 cuspides sigmoïdes)
   const aorticValveGroup = new THREE.Group();
   aorticValveGroup.position.set(0.008, 0.026, 0.006);
   const aoVMat = cloneMat(mats.valveLeaflet);
@@ -224,74 +213,57 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
   tagObject(aorticValveGroup, 'valve-aortique', 'cardio');
   cutawayInterior.add(aorticValveGroup);
 
-  // ---- ARTÈRES CORONAIRES (hugging anterior interventricular groove & right margin) ----
+  // ---- ARTÈRES CORONAIRES ----
   const coroGroup = new THREE.Group();
   const coroMat = cloneMat(mats.coronary);
-  // IVA (interventriculaire antérieure)
   const lad = new THREE.Mesh(
     createVariableTube(
       [
-        new THREE.Vector3(0.014, 0.018, 0.030),
-        new THREE.Vector3(0.018, -0.006, 0.044),
-        new THREE.Vector3(0.028, -0.034, 0.046),
-        new THREE.Vector3(0.040, -0.062, 0.032),
+        new THREE.Vector3(0.014, 0.018, 0.032),
+        new THREE.Vector3(0.018, -0.006, 0.048),
+        new THREE.Vector3(0.028, -0.034, 0.049),
+        new THREE.Vector3(0.040, -0.062, 0.034),
       ],
-      (t) => 0.0032 - t * 0.0014,
-      20,
+      (t) => 0.0033 - t * 0.0014,
+      22,
       8
     ),
     coroMat
   );
-  // Diagonal branch
   const diag = new THREE.Mesh(
     createVariableTube(
       [
-        new THREE.Vector3(0.021, -0.016, 0.044),
-        new THREE.Vector3(0.042, -0.028, 0.038),
-        new THREE.Vector3(0.056, -0.044, 0.022),
+        new THREE.Vector3(0.021, -0.016, 0.048),
+        new THREE.Vector3(0.042, -0.028, 0.040),
+        new THREE.Vector3(0.056, -0.044, 0.024),
       ],
-      (t) => 0.0022 - t * 0.0009,
+      (t) => 0.0023 - t * 0.0009,
       12,
       6
     ),
     coroMat
   );
-  // Right coronary artery
   const rca = new THREE.Mesh(
     createVariableTube(
       [
-        new THREE.Vector3(-0.004, 0.016, 0.028),
-        new THREE.Vector3(-0.024, 0.002, 0.036),
-        new THREE.Vector3(-0.028, -0.024, 0.034),
-        new THREE.Vector3(-0.012, -0.046, 0.034),
+        new THREE.Vector3(-0.004, 0.016, 0.030),
+        new THREE.Vector3(-0.024, 0.002, 0.038),
+        new THREE.Vector3(-0.028, -0.024, 0.036),
+        new THREE.Vector3(-0.012, -0.046, 0.036),
       ],
-      (t) => 0.0028 - t * 0.001,
+      (t) => 0.0029 - t * 0.001,
       18,
       8
     ),
     coroMat
   );
-  // Veine interventriculaire antérieure (subtle blue companion)
-  const civ = new THREE.Mesh(
-    createVariableTube(
-      [
-        new THREE.Vector3(0.010, 0.012, 0.032),
-        new THREE.Vector3(0.014, -0.012, 0.046),
-        new THREE.Vector3(0.024, -0.038, 0.047),
-      ],
-      () => 0.0018,
-      14,
-      6
-    ),
-    mats.vein
-  );
-  coroGroup.add(lad, diag, rca, civ);
+  coroGroup.add(lad, diag, rca);
   tagObject(coroGroup, 'arteres-coronaires', 'cardio');
   anteriorShell.add(coroGroup);
 
-  // ---- TRONC PULMONAIRE (bifurcation en T nette devant l'aorte) ----
+  // ---- TRONC PULMONAIRE ----
   const pulmGroup = new THREE.Group();
-  const pulmMat = cloneMat(mats.vein); // carries deoxygenated blood!
+  const pulmMat = cloneMat(mats.vein);
   const pulmTrunk = new THREE.Mesh(
     createVariableTube(
       [
@@ -335,7 +307,7 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
   tagObject(pulmGroup, 'tronc-pulmonaire', 'cardio');
   heartAssembly.add(pulmGroup);
 
-  // ---- AORTE (crosse + 3 branches + descendante thoraco-abdominale) ----
+  // ---- AORTE (crosse + 3 branches + descendante) ----
   const aortaGroup = new THREE.Group();
   const aoMat = cloneMat(mats.artery);
   const aortaArch = new THREE.Mesh(
@@ -354,66 +326,43 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
     ),
     aoMat
   );
-  // 3 classic aortic arch branches!
   const bct = new THREE.Mesh(
-    createVariableTube(
-      [new THREE.Vector3(-0.006, 0.092, -0.004), new THREE.Vector3(-0.026, 0.145, -0.008)],
-      () => 0.0075,
-      10,
-      10
-    ),
+    createVariableTube([new THREE.Vector3(-0.006, 0.092, -0.004), new THREE.Vector3(-0.026, 0.145, -0.008)], () => 0.0075, 10, 10),
     aoMat
   );
   const lcc = new THREE.Mesh(
-    createVariableTube(
-      [new THREE.Vector3(0.003, 0.097, -0.009), new THREE.Vector3(0.024, 0.175, -0.016)],
-      () => 0.0062,
-      10,
-      10
-    ),
+    createVariableTube([new THREE.Vector3(0.003, 0.097, -0.009), new THREE.Vector3(0.024, 0.175, -0.016)], () => 0.0062, 10, 10),
     aoMat
   );
   const lsc = new THREE.Mesh(
-    createVariableTube(
-      [new THREE.Vector3(0.008, 0.092, -0.020), new THREE.Vector3(0.068, 0.135, -0.024)],
-      () => 0.0064,
-      10,
-      10
-    ),
+    createVariableTube([new THREE.Vector3(0.008, 0.092, -0.020), new THREE.Vector3(0.068, 0.135, -0.024)], () => 0.0064, 10, 10),
     aoMat
   );
   aortaGroup.add(aortaArch, bct, lcc, lsc);
   tagObject(aortaGroup, 'aorte', 'cardio');
   heartAssembly.add(aortaGroup);
 
-  // ---- VEINES CAVES SUP & INF + 4 VEINES PULMONAIRES ----
+  // ---- VEINES CAVES (sup. & inf.) — ISOLÉES ----
+  const vcGroup = new THREE.Group();
+  const vcMat = cloneMat(mats.vein);
   const svc = new THREE.Mesh(
-    createVariableTube(
-      [
-        new THREE.Vector3(-0.038, 0.034, 0.002),
-        new THREE.Vector3(-0.042, 0.135, -0.006),
-      ],
-      () => 0.011,
-      10,
-      10
-    ),
-    mats.vein
+    createVariableTube([new THREE.Vector3(-0.038, 0.034, 0.002), new THREE.Vector3(-0.042, 0.135, -0.006)], () => 0.011, 10, 10),
+    vcMat
   );
   const ivc = new THREE.Mesh(
     createVariableTube(
-      [
-        new THREE.Vector3(-0.032, -0.012, -0.012),
-        new THREE.Vector3(-0.036, -0.18, -0.042),
-        new THREE.Vector3(-0.030, -0.34, -0.048),
-      ],
+      [new THREE.Vector3(-0.032, -0.012, -0.012), new THREE.Vector3(-0.036, -0.18, -0.042), new THREE.Vector3(-0.030, -0.34, -0.048)],
       () => 0.012,
       16,
       10
     ),
-    mats.vein
+    vcMat
   );
-  heartAssembly.add(svc, ivc);
+  vcGroup.add(svc, ivc);
+  tagObject(vcGroup, 'veines-caves', 'cardio');
+  heartAssembly.add(vcGroup);
 
+  // 4 pulmonary veins attached to left atrium
   for (const [sx, sy] of [
     [-0.04, 0.03],
     [-0.04, 0.015],
@@ -421,61 +370,43 @@ export function buildCardioSystem(mats: AnatomyMaterialBank): CardioBuildResult 
     [0.062, 0.016],
   ]) {
     const pv = new THREE.Mesh(
-      createVariableTube(
-        [new THREE.Vector3(0.024, sy, -0.026), new THREE.Vector3(sx, sy, -0.024)],
-        () => 0.0055,
-        6,
-        8
-      ),
-      mats.artery
+      createVariableTube([new THREE.Vector3(0.024, sy, -0.026), new THREE.Vector3(sx, sy, -0.024)], () => 0.0055, 6, 8),
+      cloneMat(mats.artery)
     );
+    tagObject(pv, 'oreillette-gauche', 'cardio');
     heartAssembly.add(pv);
   }
 
   heartAssembly.add(anteriorShell, cutawayInterior);
   sys.add(heartAssembly);
 
-  // ---- Peripheral major arterial context (world coords) ----
+  // Peripheral arterial/venous context tagged to aorte / veines-caves
   for (const s of [-1, 1]) {
     const carotid = new THREE.Mesh(
-      createVariableTube(
-        [
-          new THREE.Vector3(s * 0.026, 1.38, 0.034),
-          new THREE.Vector3(s * 0.028, 1.56, 0.012),
-        ],
-        () => 0.0048,
-        10,
-        8
-      ),
-      mats.artery
+      createVariableTube([new THREE.Vector3(s * 0.026, 1.38, 0.034), new THREE.Vector3(s * 0.028, 1.56, 0.012)], () => 0.0048, 10, 8),
+      cloneMat(mats.artery)
     );
+    tagObject(carotid, 'aorte', 'cardio');
     const iliacArt = new THREE.Mesh(
       createVariableTube(
-        [
-          new THREE.Vector3(0.004, 0.908, -0.004),
-          new THREE.Vector3(s * 0.064, 0.78, 0.018),
-          new THREE.Vector3(s * 0.092, 0.56, 0.024),
-          new THREE.Vector3(s * 0.094, 0.36, 0.016),
-        ],
+        [new THREE.Vector3(0.004, 0.908, -0.004), new THREE.Vector3(s * 0.064, 0.78, 0.018), new THREE.Vector3(s * 0.092, 0.56, 0.024), new THREE.Vector3(s * 0.094, 0.36, 0.016)],
         (t) => 0.007 - t * 0.0025,
         18,
         8
       ),
-      mats.artery
+      cloneMat(mats.artery)
     );
+    tagObject(iliacArt, 'aorte', 'cardio');
     const iliacVein = new THREE.Mesh(
       createVariableTube(
-        [
-          new THREE.Vector3(-0.008, 0.908, 0.002),
-          new THREE.Vector3(s * 0.076, 0.78, 0.012),
-          new THREE.Vector3(s * 0.102, 0.56, 0.018),
-        ],
+        [new THREE.Vector3(-0.008, 0.908, 0.002), new THREE.Vector3(s * 0.076, 0.78, 0.012), new THREE.Vector3(s * 0.102, 0.56, 0.018)],
         (t) => 0.0075 - t * 0.0025,
         16,
         8
       ),
-      mats.vein
+      cloneMat(mats.vein)
     );
+    tagObject(iliacVein, 'veines-caves', 'cardio');
     sys.add(carotid, iliacArt, iliacVein);
   }
 
@@ -486,15 +417,14 @@ export function buildNervousSystem(mats: AnatomyMaterialBank): THREE.Group {
   const sys = new THREE.Group();
   sys.name = 'nerveux';
 
-  // Build left & right sculpted cerebral hemispheres per lobe with gyri/sulci PBR textures
+  // Sculpted unified bilateral cerebrum with subtle cortical folding per lobe
   const makeHemisphereLobe = (
     rx: number,
     ry: number,
     rz: number,
     pos: [number, number, number],
     mat: THREE.Material,
-    id: string,
-    deform?: (v: THREE.Vector3, side: number) => void
+    id: string
   ) => {
     const g = new THREE.Group();
     for (const s of [-1, 1]) {
@@ -503,15 +433,17 @@ export function buildNervousSystem(mats: AnatomyMaterialBank): THREE.Group {
         ry,
         rz,
         (v) => {
-          // Flat medial longitudinal fissure wall
-          if (s * v.x < -0.004) v.x *= 0.25;
-          // Organic gentle cortical undulations
-          v.x += Math.sin(v.y * 120 + v.z * 90) * 0.0018;
-          v.y += Math.cos(v.x * 110 + v.z * 110) * 0.0018;
-          deform?.(v, s);
+          if (s * v.x < -0.003) v.x *= 0.22;
+          // 3D gyral/sulcal undulating relief so brain silhouette looks genuinely folded
+          const fold =
+            Math.sin(v.y * 165 + v.z * 115) * 0.0026 +
+            Math.cos(v.x * 145 - v.z * 135) * 0.0020;
+          v.x += Math.sign(v.x || 1) * fold * 0.6;
+          v.y += fold * 0.65;
+          v.z += fold * 0.5;
         },
-        24,
-        20
+        30,
+        24
       );
       const mesh = new THREE.Mesh(geo, mat);
       mesh.position.set(s * pos[0], pos[1], pos[2]);
@@ -521,31 +453,16 @@ export function buildNervousSystem(mats: AnatomyMaterialBank): THREE.Group {
     return g;
   };
 
-  // Lobe frontal
-  sys.add(
-    makeHemisphereLobe(0.041, 0.049, 0.056, [0.024, 1.690, 0.028], cloneMat(mats.brainFrontal), 'lobe-frontal')
-  );
-  // Lobe pariétal
-  sys.add(
-    makeHemisphereLobe(0.042, 0.048, 0.052, [0.025, 1.706, -0.022], cloneMat(mats.brainParietal), 'lobe-parietal')
-  );
-  // Lobe temporal
-  sys.add(
-    makeHemisphereLobe(0.030, 0.031, 0.056, [0.044, 1.652, -0.006], cloneMat(mats.brainTemporal), 'lobe-temporal')
-  );
-  // Lobe occipital
-  sys.add(
-    makeHemisphereLobe(0.035, 0.038, 0.042, [0.020, 1.672, -0.068], cloneMat(mats.brainOccipital), 'lobe-occipital')
-  );
+  sys.add(makeHemisphereLobe(0.044, 0.052, 0.060, [0.024, 1.690, 0.026], cloneMat(mats.brainFrontal), 'lobe-frontal'));
+  sys.add(makeHemisphereLobe(0.045, 0.051, 0.056, [0.025, 1.706, -0.024], cloneMat(mats.brainParietal), 'lobe-parietal'));
+  sys.add(makeHemisphereLobe(0.032, 0.034, 0.060, [0.044, 1.652, -0.004], cloneMat(mats.brainTemporal), 'lobe-temporal'));
+  sys.add(makeHemisphereLobe(0.038, 0.040, 0.046, [0.020, 1.672, -0.068], cloneMat(mats.brainOccipital), 'lobe-occipital'));
 
-  // Foliated bi-hemispheric Cervelet + vermis
+  // Foliated Cervelet
   const cerebGroup = new THREE.Group();
   const cMat = cloneMat(mats.cerebellum);
   for (const s of [-1, 1]) {
-    const ch = new THREE.Mesh(
-      createSculptedBlob(0.028, 0.022, 0.028, () => {}, 22, 16),
-      cMat
-    );
+    const ch = new THREE.Mesh(createSculptedBlob(0.030, 0.024, 0.030, () => {}, 24, 18), cMat);
     ch.position.set(s * 0.024, 1.602, -0.062);
     cerebGroup.add(ch);
   }
@@ -556,7 +473,7 @@ export function buildNervousSystem(mats: AnatomyMaterialBank): THREE.Group {
   tagObject(cerebGroup, 'cervelet', 'nerveux');
   sys.add(cerebGroup);
 
-  // Tronc cérébral différencié (mésencéphale -> pont renflé -> moelle allongée)
+  // Tronc cérébral
   const stemGroup = new THREE.Group();
   const sMat = cloneMat(mats.brainstem);
   const midbrain = new THREE.Mesh(new THREE.CylinderGeometry(0.015, 0.016, 0.028, 14), sMat);
@@ -572,70 +489,52 @@ export function buildNervousSystem(mats: AnatomyMaterialBank): THREE.Group {
   tagObject(stemGroup, 'tronc-cerebral', 'nerveux');
   sys.add(stemGroup);
 
-  // Moelle épinière (ends at L1-L2!) + queue de cheval + nerfs sciatiques
+  // Moelle épinière + queue de cheval + racines spinales
   const cordGroup = new THREE.Group();
   const cordMat = cloneMat(mats.nerve);
   const cordCurve = [
     new THREE.Vector3(0, 1.555, -0.044),
     new THREE.Vector3(0, 1.44, -0.068),
     new THREE.Vector3(0, 1.26, -0.095),
-    new THREE.Vector3(0, 1.07, -0.072), // Cône médullaire (L1-L2)
+    new THREE.Vector3(0, 1.07, -0.072),
   ];
   cordGroup.add(new THREE.Mesh(createVariableTube(cordCurve, (t) => 0.0085 - t * 0.003, 28, 10), cordMat));
 
-  // Queue de cheval
   for (let i = -2; i <= 2; i++) {
-    const strand = new THREE.Mesh(
-      createVariableTube(
-        [
-          new THREE.Vector3(i * 0.003, 1.07, -0.072),
-          new THREE.Vector3(i * 0.008, 0.94, -0.065),
-          new THREE.Vector3(i * 0.014, 0.81, -0.078),
-        ],
-        () => 0.0018,
-        12,
-        6
-      ),
-      cordMat
-    );
-    cordGroup.add(strand);
-  }
-
-  // Exiting spinal nerve pairs + sciatic nerves
-  for (const s of [-1, 1]) {
-    for (let r = 0; r < 9; r++) {
-      const y = 1.48 - r * 0.05;
-      const root = new THREE.Mesh(
+    cordGroup.add(
+      new THREE.Mesh(
         createVariableTube(
-          [
-            new THREE.Vector3(0, y, -0.076),
-            new THREE.Vector3(s * 0.055, y - 0.018, -0.055),
-          ],
+          [new THREE.Vector3(i * 0.003, 1.07, -0.072), new THREE.Vector3(i * 0.008, 0.94, -0.065), new THREE.Vector3(i * 0.014, 0.81, -0.078)],
           () => 0.0018,
-          6,
+          12,
           6
         ),
         cordMat
-      );
-      cordGroup.add(root);
-    }
-    const sciatic = new THREE.Mesh(
-      createVariableTube(
-        [
-          new THREE.Vector3(s * 0.025, 0.84, -0.066),
-          new THREE.Vector3(s * 0.115, 0.72, -0.048),
-          new THREE.Vector3(s * 0.118, 0.44, -0.036),
-          new THREE.Vector3(s * 0.112, 0.16, -0.028),
-        ],
-        (t) => 0.004 - t * 0.0018,
-        18,
-        6
-      ),
-      cordMat
+      )
     );
-    cordGroup.add(sciatic);
   }
-
+  for (const s of [-1, 1]) {
+    for (let r = 0; r < 9; r++) {
+      const y = 1.48 - r * 0.05;
+      cordGroup.add(
+        new THREE.Mesh(
+          createVariableTube([new THREE.Vector3(0, y, -0.076), new THREE.Vector3(s * 0.055, y - 0.018, -0.055)], () => 0.0018, 6, 6),
+          cordMat
+        )
+      );
+    }
+    cordGroup.add(
+      new THREE.Mesh(
+        createVariableTube(
+          [new THREE.Vector3(s * 0.025, 0.84, -0.066), new THREE.Vector3(s * 0.115, 0.72, -0.048), new THREE.Vector3(s * 0.118, 0.44, -0.036), new THREE.Vector3(s * 0.112, 0.16, -0.028)],
+          (t) => 0.004 - t * 0.0018,
+          18,
+          6
+        ),
+        cordMat
+      )
+    );
+  }
   tagObject(cordGroup, 'moelle-epiniere', 'nerveux');
   sys.add(cordGroup);
 
@@ -646,59 +545,82 @@ export function buildRespiratorySystem(mats: AnatomyMaterialBank): THREE.Group {
   const sys = new THREE.Group();
   sys.name = 'respiratoire';
 
-  // Larynx + Trachée with 14 white C-rings + Carène + bronchial tree
-  const tracheeGroup = new THREE.Group();
-  const trMat = cloneMat(mats.trachea);
+  // ---- LARYNX — ISOLÉ ----
+  const larynxGroup = new THREE.Group();
+  const larynxMat = cloneMat(mats.boneCartilage);
   const larynx = new THREE.Mesh(
     createLoftedGeometry(
       [
         { y: 1.46, rx: 0.015, rz: 0.014, oz: 0.016 },
-        { y: 1.495, rx: 0.021, rz: 0.019, oz: 0.022 },
-        { y: 1.52, rx: 0.016, rz: 0.015, oz: 0.018 },
+        { y: 1.495, rx: 0.022, rz: 0.020, oz: 0.023 },
+        { y: 1.522, rx: 0.016, rz: 0.015, oz: 0.018 },
       ],
       16,
       true
     ),
-    mats.boneCartilage
+    larynxMat
   );
-  tracheeGroup.add(larynx);
+  larynxGroup.add(larynx);
+  tagObject(larynxGroup, 'larynx', 'respiratoire');
+  sys.add(larynxGroup);
 
-  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.0145, 0.155, 16), trMat);
-  tube.position.set(0, 1.385, 0.014);
+  // ---- TRACHÉE — ISOLÉE ----
+  const tracheeGroup = new THREE.Group();
+  const trMat = cloneMat(mats.trachea);
+  const trRingMat = cloneMat(mats.boneCartilage);
+  const tube = new THREE.Mesh(new THREE.CylinderGeometry(0.014, 0.0145, 0.145, 16), trMat);
+  tube.position.set(0, 1.388, 0.014);
   tracheeGroup.add(tube);
-
   for (let i = 0; i < 12; i++) {
-    const ring = new THREE.Mesh(
-      new THREE.TorusGeometry(0.0155, 0.0026, 6, 18, Math.PI * 1.45),
-      mats.boneCartilage
-    );
-    ring.position.set(0, 1.32 + i * 0.012, 0.014);
+    const ring = new THREE.Mesh(new THREE.TorusGeometry(0.0155, 0.0026, 6, 18, Math.PI * 1.45), trRingMat);
+    ring.position.set(0, 1.325 + i * 0.0115, 0.014);
     ring.rotation.x = Math.PI / 2;
     ring.rotation.z = -Math.PI * 0.22;
     tracheeGroup.add(ring);
   }
+  tagObject(tracheeGroup, 'trachee', 'respiratoire');
+  sys.add(tracheeGroup);
 
-  // Primary bronchi bifurcating at carina (T4-T5)
+  // ---- BRONCHES SOUCHES & ARBRE BRONCHIQUE — ISOLÉES ----
+  const bronchesGroup = new THREE.Group();
+  const brMat = cloneMat(mats.trachea);
   for (const s of [-1, 1]) {
-    const bronchus = new THREE.Mesh(
+    const primary = new THREE.Mesh(
       createVariableTube(
         [
           new THREE.Vector3(0, 1.312, 0.014),
           new THREE.Vector3(s * 0.048, 1.288 - (s < 0 ? 0.008 : 0), 0.010),
-          new THREE.Vector3(s * 0.095, 1.258, 0.008),
+          new THREE.Vector3(s * 0.098, 1.256, 0.008),
         ],
-        (t) => 0.011 - t * 0.004,
-        12,
+        (t) => 0.0115 - t * 0.0045,
+        14,
         10
       ),
-      trMat
+      brMat
     );
-    tracheeGroup.add(bronchus);
+    bronchesGroup.add(primary);
+    // Secondary lobar twigs for realistic silhouette when isolated
+    for (const dy of [0.032, -0.028]) {
+      bronchesGroup.add(
+        new THREE.Mesh(
+          createVariableTube(
+            [
+              new THREE.Vector3(s * 0.068, 1.272, 0.008),
+              new THREE.Vector3(s * 0.112, 1.272 + dy, 0.006),
+            ],
+            (t) => 0.006 - t * 0.0025,
+            8,
+            8
+          ),
+          brMat
+        )
+      );
+    }
   }
-  tagObject(tracheeGroup, 'trachee', 'respiratoire');
-  sys.add(tracheeGroup);
+  tagObject(bronchesGroup, 'bronches', 'respiratoire');
+  sys.add(bronchesGroup);
 
-  // Poumon droit (3 lobes, oblique + horizontal fissures, concave diaphragmatic base)
+  // ---- POUMON DROIT (3 lobes, 2 scissures) ----
   const lungRGroup = new THREE.Group();
   const lrMat = cloneMat(mats.lungRight);
   const lrGeo = createSculptedBlob(
@@ -706,17 +628,12 @@ export function buildRespiratorySystem(mats: AnatomyMaterialBank): THREE.Group {
     0.132,
     0.076,
     (v) => {
-      // Narrow rounded apex
       if (v.y > 0) {
         const t = v.y / 0.132;
         v.x *= 1 - t * 0.42;
         v.z *= 1 - t * 0.34;
       }
-      // Concave base resting on right diaphragm dome
-      if (v.y < -0.085) {
-        v.y += Math.max(0, 0.04 - Math.hypot(v.x, v.z)) * 0.8;
-      }
-      // Flat medial mediastinal surface
+      if (v.y < -0.085) v.y += Math.max(0, 0.04 - Math.hypot(v.x, v.z)) * 0.8;
       if (v.x > 0.028) v.x = 0.028 + (v.x - 0.028) * 0.4;
     },
     32,
@@ -724,24 +641,17 @@ export function buildRespiratorySystem(mats: AnatomyMaterialBank): THREE.Group {
   );
   const lrMesh = new THREE.Mesh(lrGeo, lrMat);
   lrMesh.position.set(-0.094, 1.252, 0.008);
-  // Subtle fissures
-  const fOblR = new THREE.Mesh(
-    new THREE.TorusGeometry(0.068, 0.0022, 6, 28, Math.PI * 1.1),
-    mats.lungFissure
-  );
+  const fOblR = new THREE.Mesh(new THREE.TorusGeometry(0.068, 0.0022, 6, 28, Math.PI * 1.1), cloneMat(mats.lungFissure));
   fOblR.position.set(-0.096, 1.235, 0.010);
   fOblR.rotation.set(0.68, -0.3, 0.45);
-  const fHorR = new THREE.Mesh(
-    new THREE.TorusGeometry(0.064, 0.0022, 6, 24, Math.PI * 0.65),
-    mats.lungFissure
-  );
+  const fHorR = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.0022, 6, 24, Math.PI * 0.65), cloneMat(mats.lungFissure));
   fHorR.position.set(-0.095, 1.268, 0.018);
   fHorR.rotation.set(Math.PI / 2, 0.08, -0.5);
   lungRGroup.add(lrMesh, fOblR, fHorR);
   tagObject(lungRGroup, 'poumon-droit', 'respiratoire');
   sys.add(lungRGroup);
 
-  // Poumon gauche (2 lobes, DEEP cardiac notch cradling the heart!)
+  // ---- POUMON GAUCHE (2 lobes + incisure cardiaque) ----
   const lungLGroup = new THREE.Group();
   const llMat = cloneMat(mats.lungLeft);
   const llGeo = createSculptedBlob(
@@ -754,48 +664,34 @@ export function buildRespiratorySystem(mats: AnatomyMaterialBank): THREE.Group {
         v.x *= 1 - t * 0.42;
         v.z *= 1 - t * 0.34;
       }
-      // Deep cardiac notch (incisure cardiaque) on lower medial-anterior border
       if (v.x < 0.01 && v.y < 0.025 && v.y > -0.10 && v.z > -0.02) {
         const dist = Math.hypot(v.x + 0.02, v.y + 0.035);
-        if (dist < 0.075) {
-          v.x += (0.075 - dist) * 0.52;
-        }
+        if (dist < 0.075) v.x += (0.075 - dist) * 0.52;
       }
-      if (v.y < -0.085) {
-        v.y += Math.max(0, 0.04 - Math.hypot(v.x, v.z)) * 0.8;
-      }
+      if (v.y < -0.085) v.y += Math.max(0, 0.04 - Math.hypot(v.x, v.z)) * 0.8;
     },
     32,
     26
   );
   const llMesh = new THREE.Mesh(llGeo, llMat);
   llMesh.position.set(0.098, 1.250, 0.008);
-  const fOblL = new THREE.Mesh(
-    new THREE.TorusGeometry(0.064, 0.0022, 6, 26, Math.PI * 1.1),
-    mats.lungFissure
-  );
+  const fOblL = new THREE.Mesh(new THREE.TorusGeometry(0.064, 0.0022, 6, 26, Math.PI * 1.1), cloneMat(mats.lungFissure));
   fOblL.position.set(0.100, 1.236, 0.010);
   fOblL.rotation.set(0.72, 0.3, -0.45);
   lungLGroup.add(llMesh, fOblL);
   tagObject(lungLGroup, 'poumon-gauche', 'respiratoire');
   sys.add(lungLGroup);
 
-  // Diaphragme en double coupole (droite légèrement plus haute à cause du foie)
+  // ---- DIAPHRAGME ----
   const diaphGroup = new THREE.Group();
   const dMat = cloneMat(mats.diaphragm);
   for (const s of [-1, 1]) {
-    const dome = new THREE.Mesh(
-      new THREE.SphereGeometry(0.088, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.42),
-      dMat
-    );
+    const dome = new THREE.Mesh(new THREE.SphereGeometry(0.088, 22, 14, 0, Math.PI * 2, 0, Math.PI * 0.42), dMat);
     dome.position.set(s * 0.064, s < 0 ? 1.072 : 1.058, 0.006);
     dome.scale.set(1.06, 0.62, 0.88);
     diaphGroup.add(dome);
   }
-  const centralTendon = new THREE.Mesh(
-    new THREE.SphereGeometry(0.052, 18, 10),
-    mats.tendon
-  );
+  const centralTendon = new THREE.Mesh(new THREE.SphereGeometry(0.052, 18, 10), cloneMat(mats.tendon));
   centralTendon.position.set(0, 1.106, 0.016);
   centralTendon.scale.set(1.25, 0.16, 0.72);
   diaphGroup.add(centralTendon);
@@ -809,7 +705,22 @@ export function buildDigestifSystem(mats: AnatomyMaterialBank): THREE.Group {
   const sys = new THREE.Group();
   sys.name = 'digestif';
 
-  // ---- FOIE asymétrique (grand lobe droit, lobe gauche effilé) + Vésicule biliaire ----
+  // ---- ŒSOPHAGE — ISOLÉ ----
+  const esophGroup = new THREE.Group();
+  const esoph = new THREE.Mesh(
+    createVariableTube(
+      [new THREE.Vector3(0, 1.44, -0.008), new THREE.Vector3(-0.004, 1.24, -0.022), new THREE.Vector3(0.018, 1.09, 0.018)],
+      () => 0.0095,
+      20,
+      10
+    ),
+    cloneMat(mats.esophagus)
+  );
+  esophGroup.add(esoph);
+  tagObject(esophGroup, 'oesophage', 'digestif');
+  sys.add(esophGroup);
+
+  // ---- FOIE (avec ligament falciforme) — ISOLÉ ----
   const liverGroup = new THREE.Group();
   const livMat = cloneMat(mats.liver);
   const liverGeo = createSculptedBlob(
@@ -817,17 +728,13 @@ export function buildDigestifSystem(mats: AnatomyMaterialBank): THREE.Group {
     0.058,
     0.068,
     (v) => {
-      // Taper left lobe across midline
       if (v.x > 0) {
         const t = Math.min(1, v.x / 0.105);
         v.y *= 1 - t * 0.56;
         v.z *= 1 - t * 0.48;
         v.y += t * 0.022;
       }
-      // Slight concave inferior border
-      if (v.y < -0.02 && v.x > -0.03) {
-        v.y += 0.012;
-      }
+      if (v.y < -0.02 && v.x > -0.03) v.y += 0.012;
     },
     30,
     24
@@ -836,48 +743,51 @@ export function buildDigestifSystem(mats: AnatomyMaterialBank): THREE.Group {
   liverMesh.position.set(-0.048, 1.062, 0.040);
   liverMesh.rotation.z = 0.08;
   liverGroup.add(liverMesh);
-
-  // Pear-shaped green gallbladder
-  const gb = new THREE.Mesh(
-    createSculptedBlob(0.013, 0.024, 0.013, (v) => {
-      if (v.y > 0) v.x *= 0.65;
-    }, 16, 12),
-    mats.gallbladder
+  // Ligament falciforme dividing right & left lobes
+  const falciform = new THREE.Mesh(
+    createVariableTube(
+      [new THREE.Vector3(-0.016, 1.112, 0.072), new THREE.Vector3(-0.012, 1.068, 0.095), new THREE.Vector3(-0.008, 1.028, 0.082)],
+      () => 0.003,
+      10,
+      6
+    ),
+    cloneMat(mats.falciformLigament)
   );
-  gb.position.set(-0.042, 1.012, 0.066);
-  gb.rotation.z = 0.35;
-  liverGroup.add(gb);
+  liverGroup.add(falciform);
   tagObject(liverGroup, 'foie', 'digestif');
   sys.add(liverGroup);
 
-  // ---- ESTOMAC en J + Œsophage ----
+  // ---- VÉSICULE BILIAIRE — ISOLÉE ----
+  const gbGroup = new THREE.Group();
+  const gbMat = cloneMat(mats.gallbladder);
+  const gb = new THREE.Mesh(
+    createSculptedBlob(0.014, 0.025, 0.014, (v) => {
+      if (v.y > 0) v.x *= 0.65;
+    }, 18, 14),
+    gbMat
+  );
+  gb.position.set(-0.042, 1.012, 0.068);
+  gb.rotation.z = 0.35;
+  const cysticDuct = new THREE.Mesh(
+    createVariableTube([new THREE.Vector3(-0.036, 1.032, 0.062), new THREE.Vector3(-0.018, 1.012, 0.036)], () => 0.0028, 8, 6),
+    gbMat
+  );
+  gbGroup.add(gb, cysticDuct);
+  tagObject(gbGroup, 'vesicule-biliaire', 'digestif');
+  sys.add(gbGroup);
+
+  // ---- ESTOMAC — ISOLÉ ----
   const stomachGroup = new THREE.Group();
   const stMat = cloneMat(mats.stomach);
-  const esoph = new THREE.Mesh(
-    createVariableTube(
-      [
-        new THREE.Vector3(0, 1.44, -0.008),
-        new THREE.Vector3(-0.004, 1.24, -0.022),
-        new THREE.Vector3(0.018, 1.09, 0.018),
-      ],
-      () => 0.009,
-      20,
-      10
-    ),
-    mats.esophagus
-  );
-  stomachGroup.add(esoph);
-
-  const stPts = [
-    new THREE.Vector3(0.018, 1.088, 0.028), // cardia
-    new THREE.Vector3(0.062, 1.095, 0.032), // fundus dome
-    new THREE.Vector3(0.078, 1.032, 0.042), // greater curvature / body
-    new THREE.Vector3(0.056, 0.976, 0.044), // antrum
-    new THREE.Vector3(0.012, 0.985, 0.030), // pylorus
-  ];
   const stomachMesh = new THREE.Mesh(
     createVariableTube(
-      stPts,
+      [
+        new THREE.Vector3(0.018, 1.088, 0.028),
+        new THREE.Vector3(0.062, 1.095, 0.032),
+        new THREE.Vector3(0.078, 1.032, 0.042),
+        new THREE.Vector3(0.056, 0.976, 0.044),
+        new THREE.Vector3(0.012, 0.985, 0.030),
+      ],
       (t) => 0.014 + Math.sin(t * Math.PI) * 0.030,
       26,
       16
@@ -888,41 +798,38 @@ export function buildDigestifSystem(mats: AnatomyMaterialBank): THREE.Group {
   tagObject(stomachGroup, 'estomac', 'digestif');
   sys.add(stomachGroup);
 
-  // ---- PANCRÉAS + RATE ----
+  // ---- PANCRÉAS — ISOLÉ ----
   const pancGroup = new THREE.Group();
   const pMat = cloneMat(mats.pancreas);
   const pancreas = new THREE.Mesh(
     createVariableTube(
       [
-        new THREE.Vector3(-0.012, 0.982, 0.002), // tête dans le cadre duodénal
-        new THREE.Vector3(0.026, 0.992, -0.002), // corps
-        new THREE.Vector3(0.088, 1.012, -0.012), // queue vers la rate
+        new THREE.Vector3(-0.012, 0.982, 0.002),
+        new THREE.Vector3(0.026, 0.992, -0.002),
+        new THREE.Vector3(0.088, 1.012, -0.012),
       ],
-      (t) => 0.019 - t * 0.008,
-      16,
+      (t) => 0.019 - t * 0.0075 + Math.sin(t * 28) * 0.0018,
+      24,
       12
     ),
     pMat
   );
   pancGroup.add(pancreas);
-
-  // Spleen (rate) tucked left of stomach
-  const spleen = new THREE.Mesh(
-    createSculptedBlob(0.028, 0.044, 0.034, () => {}, 20, 16),
-    mats.spleen
-  );
-  spleen.position.set(0.112, 1.055, -0.014);
-  spleen.rotation.z = -0.3;
-  pancGroup.add(spleen);
   tagObject(pancGroup, 'pancreas', 'digestif');
   sys.add(pancGroup);
 
-  // ---- INTESTIN GRÊLE (méandres) & CÔLON (haustrations) ----
-  const intestGroup = new THREE.Group();
-  const colMat = cloneMat(mats.colon);
-  const siMat = cloneMat(mats.smallIntestine);
+  // ---- RATE — ISOLÉE ----
+  const spleenGroup = new THREE.Group();
+  const spleen = new THREE.Mesh(createSculptedBlob(0.028, 0.044, 0.034, () => {}, 22, 18), cloneMat(mats.spleen));
+  spleen.position.set(0.112, 1.055, -0.014);
+  spleen.rotation.z = -0.3;
+  spleenGroup.add(spleen);
+  tagObject(spleenGroup, 'rate', 'digestif');
+  sys.add(spleenGroup);
 
-  // Duodenum C-loop around pancreatic head
+  // ---- INTESTIN GRÊLE (duodénum + jéjunum/iléon) — ISOLÉ ----
+  const siGroup = new THREE.Group();
+  const siMat = cloneMat(mats.smallIntestine);
   const duodenum = new THREE.Mesh(
     createVariableTube(
       [
@@ -937,30 +844,6 @@ export function buildDigestifSystem(mats: AnatomyMaterialBank): THREE.Group {
     ),
     siMat
   );
-  intestGroup.add(duodenum);
-
-  // Haustrated colon frame (ascending -> transverse -> descending -> sigmoid -> rectum)
-  const colonPts = [
-    new THREE.Vector3(-0.088, 0.845, 0.038), // caecum
-    new THREE.Vector3(-0.095, 0.975, 0.032), // hepatic flexure
-    new THREE.Vector3(-0.010, 0.962, 0.056), // transverse drape
-    new THREE.Vector3(0.092, 0.992, 0.032),  // splenic flexure
-    new THREE.Vector3(0.094, 0.855, 0.026),  // descending colon
-    new THREE.Vector3(0.038, 0.808, 0.022),  // sigmoid
-    new THREE.Vector3(0.0, 0.768, -0.022),   // rectum
-  ];
-  const colonMesh = new THREE.Mesh(
-    createVariableTube(
-      colonPts,
-      (t) => 0.021 + Math.sin(t * 48) * 0.0038, // subtle authentic haustrations!
-      64,
-      14
-    ),
-    colMat
-  );
-  intestGroup.add(colonMesh);
-
-  // Sinuous small intestine coils filling the center frame
   const siPts: THREE.Vector3[] = [];
   for (let i = 0; i <= 36; i++) {
     const t = i / 36;
@@ -969,70 +852,92 @@ export function buildDigestifSystem(mats: AnatomyMaterialBank): THREE.Group {
     const z = 0.044 + Math.cos(t * Math.PI * 5.2) * 0.014;
     siPts.push(new THREE.Vector3(x, y, z));
   }
-  intestGroup.add(new THREE.Mesh(createVariableTube(siPts, () => 0.0135, 68, 12), siMat));
+  siGroup.add(duodenum, new THREE.Mesh(createVariableTube(siPts, () => 0.0135, 68, 12), siMat));
+  tagObject(siGroup, 'intestin-grele', 'digestif');
+  sys.add(siGroup);
 
-  tagObject(intestGroup, 'intestins', 'digestif');
-  sys.add(intestGroup);
+  // ---- CÔLON (haustré + taenia coli) — ISOLÉ ----
+  const colGroup = new THREE.Group();
+  const colMat = cloneMat(mats.colon);
+  const colonPts = [
+    new THREE.Vector3(-0.088, 0.845, 0.038),
+    new THREE.Vector3(-0.095, 0.975, 0.032),
+    new THREE.Vector3(-0.010, 0.962, 0.056),
+    new THREE.Vector3(0.092, 0.992, 0.032),
+    new THREE.Vector3(0.094, 0.855, 0.026),
+    new THREE.Vector3(0.038, 0.808, 0.022),
+    new THREE.Vector3(0.0, 0.768, -0.022),
+  ];
+  const colonMesh = new THREE.Mesh(
+    createVariableTube(colonPts, (t) => 0.021 + Math.sin(t * 48) * 0.0038, 64, 14),
+    colMat
+  );
+  const taeniaPts = colonPts.map((p) => new THREE.Vector3(p.x, p.y, p.z + 0.019));
+  const taenia = new THREE.Mesh(
+    createVariableTube(taeniaPts, () => 0.0032, 48, 6),
+    cloneMat(mats.taeniaColi)
+  );
+  colGroup.add(colonMesh, taenia);
+  tagObject(colGroup, 'colon', 'digestif');
+  sys.add(colGroup);
 
-  // ---- REINS EN HARICOT + SURRÉNALES + URETÈRES + VESSIE ----
-  const renalGroup = new THREE.Group();
-  const kMat = cloneMat(mats.kidney);
-
+  // ---- REIN DROIT & REIN GAUCHE — STRICTEMENT SÉPARÉS ----
   for (const s of [-1, 1]) {
     const isRight = s < 0;
-    const y = isRight ? 0.986 : 1.008; // rein droit légèrement plus bas !
+    const y = isRight ? 0.986 : 1.008;
+    const kGroup = new THREE.Group();
+    const kMat = cloneMat(mats.kidney);
     const kGeo = createSculptedBlob(
-      0.025,
-      0.046,
-      0.022,
+      0.026,
+      0.047,
+      0.023,
       (v) => {
-        // Bean curvature: concave medial hilum indentation
         const midFactor = Math.max(0, 1 - Math.abs(v.y) / 0.036);
-        if (s * v.x < 0) {
-          v.x += s * midFactor * 0.012;
-        } else {
-          v.x += s * midFactor * 0.004;
-        }
+        if (s * v.x < 0) v.x += s * midFactor * 0.013;
+        else v.x += s * midFactor * 0.004;
       },
-      22,
-      18
+      24,
+      20
     );
     const kidney = new THREE.Mesh(kGeo, kMat);
     kidney.position.set(s * 0.064, y, -0.042);
     kidney.rotation.z = s * -0.14;
-    renalGroup.add(kidney);
-
-    // Golden adrenal gland cap
-    const adrenal = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.018, 10), mats.adrenal);
-    adrenal.position.set(s * 0.056, y + 0.048, -0.042);
+    const adrenal = new THREE.Mesh(new THREE.ConeGeometry(0.015, 0.018, 10), cloneMat(mats.adrenal));
+    adrenal.position.set(s * 0.056, y + 0.049, -0.042);
     adrenal.scale.set(1.1, 0.8, 0.65);
-    renalGroup.add(adrenal);
-
-    // Ureter descending to bladder
-    const ureter = new THREE.Mesh(
-      createVariableTube(
-        [
-          new THREE.Vector3(s * 0.048, y - 0.004, -0.036),
-          new THREE.Vector3(s * 0.034, 0.86, -0.022),
-          new THREE.Vector3(s * 0.016, 0.772, 0.032),
-        ],
-        () => 0.0028,
-        14,
-        6
-      ),
-      mats.ureter
-    );
-    renalGroup.add(ureter);
+    kGroup.add(kidney, adrenal);
+    tagObject(kGroup, isRight ? 'rein-droit' : 'rein-gauche', 'digestif');
+    sys.add(kGroup);
   }
 
-  // Urinary bladder
-  const bladder = new THREE.Mesh(new THREE.SphereGeometry(0.026, 16, 14), mats.bladder);
-  bladder.position.set(0, 0.768, 0.038);
-  bladder.scale.set(1.05, 0.85, 0.95);
-  renalGroup.add(bladder);
+  // ---- URETÈRES — ISOLÉS ----
+  const ureterGroup = new THREE.Group();
+  const uMat = cloneMat(mats.ureter);
+  for (const s of [-1, 1]) {
+    const y = s < 0 ? 0.986 : 1.008;
+    ureterGroup.add(
+      new THREE.Mesh(
+        createVariableTube(
+          [new THREE.Vector3(s * 0.048, y - 0.004, -0.036), new THREE.Vector3(s * 0.034, 0.86, -0.022), new THREE.Vector3(s * 0.016, 0.772, 0.032)],
+          () => 0.0032,
+          14,
+          6
+        ),
+        uMat
+      )
+    );
+  }
+  tagObject(ureterGroup, 'ureteres', 'digestif');
+  sys.add(ureterGroup);
 
-  tagObject(renalGroup, 'reins', 'digestif');
-  sys.add(renalGroup);
+  // ---- VESSIE — ISOLÉE ----
+  const bladderGroup = new THREE.Group();
+  const bladder = new THREE.Mesh(new THREE.SphereGeometry(0.028, 18, 16), cloneMat(mats.bladder));
+  bladder.position.set(0, 0.768, 0.038);
+  bladder.scale.set(1.06, 0.86, 0.96);
+  bladderGroup.add(bladder);
+  tagObject(bladderGroup, 'vessie', 'digestif');
+  sys.add(bladderGroup);
 
   return sys;
 }
@@ -1041,25 +946,17 @@ export function buildMuscularSystem(mats: AnatomyMaterialBank): THREE.Group {
   const sys = new THREE.Group();
   sys.name = 'musculaire';
 
-  // Fan-shaped Grand pectoral
+  // Grand pectoral
   const pecGroup = new THREE.Group();
   const pecMat = cloneMat(mats.muscle);
   for (const s of [-1, 1]) {
     const pec = new THREE.Mesh(
-      createSculptedBlob(
-        0.095,
-        0.068,
-        0.032,
-        (v) => {
-          // Fan wider medially on sternum, taper laterally toward humerus
-          if (s * v.x > 0) {
-            v.y *= 0.58;
-            v.z -= 0.016;
-          }
-        },
-        24,
-        18
-      ),
+      createSculptedBlob(0.095, 0.068, 0.032, (v) => {
+        if (s * v.x > 0) {
+          v.y *= 0.58;
+          v.z -= 0.016;
+        }
+      }, 24, 18),
       pecMat
     );
     pec.position.set(s * 0.094, 1.305, 0.092);
@@ -1070,24 +967,25 @@ export function buildMuscularSystem(mats: AnatomyMaterialBank): THREE.Group {
   tagObject(pecGroup, 'pectoral', 'musculaire');
   sys.add(pecGroup);
 
-  // Tri-headed Deltoïde capping shoulder
+  // Deltoïde
   const deltGroup = new THREE.Group();
   const deltMat = cloneMat(mats.muscle);
   for (const s of [-1, 1]) {
-    const delt = new THREE.Mesh(
-      createLoftedGeometry(
-        [
-          { y: 1.26, rx: 0.022, rz: 0.022, ox: s * 0.262, oz: -0.004 }, // insertion
-          { y: 1.33, rx: 0.044, rz: 0.052, ox: s * 0.258, oz: -0.006 },
-          { y: 1.385, rx: 0.052, rz: 0.058, ox: s * 0.242, oz: -0.008 },
-          { y: 1.422, rx: 0.036, rz: 0.038, ox: s * 0.215, oz: -0.008 },
-        ],
-        20,
-        true
-      ),
-      deltMat
+    deltGroup.add(
+      new THREE.Mesh(
+        createLoftedGeometry(
+          [
+            { y: 1.26, rx: 0.022, rz: 0.022, ox: s * 0.262, oz: -0.004 },
+            { y: 1.33, rx: 0.044, rz: 0.052, ox: s * 0.258, oz: -0.006 },
+            { y: 1.385, rx: 0.052, rz: 0.058, ox: s * 0.242, oz: -0.008 },
+            { y: 1.422, rx: 0.036, rz: 0.038, ox: s * 0.215, oz: -0.008 },
+          ],
+          20,
+          true
+        ),
+        deltMat
+      )
     );
-    deltGroup.add(delt);
   }
   tagObject(deltGroup, 'deltoide', 'musculaire');
   sys.add(deltGroup);
@@ -1096,120 +994,131 @@ export function buildMuscularSystem(mats: AnatomyMaterialBank): THREE.Group {
   const bicGroup = new THREE.Group();
   const bicMat = cloneMat(mats.muscle);
   for (const s of [-1, 1]) {
-    const bic = new THREE.Mesh(
-      createLoftedGeometry(
-        [
-          { y: 1.135, rx: 0.016, rz: 0.016, ox: s * 0.278, oz: 0.012 },
-          { y: 1.21, rx: 0.034, rz: 0.036, ox: s * 0.268, oz: 0.018 },
-          { y: 1.285, rx: 0.028, rz: 0.030, ox: s * 0.256, oz: 0.014 },
-          { y: 1.33, rx: 0.016, rz: 0.016, ox: s * 0.246, oz: 0.006 },
-        ],
-        18,
-        true
-      ),
-      bicMat
+    bicGroup.add(
+      new THREE.Mesh(
+        createLoftedGeometry(
+          [
+            { y: 1.135, rx: 0.016, rz: 0.016, ox: s * 0.278, oz: 0.012 },
+            { y: 1.21, rx: 0.034, rz: 0.036, ox: s * 0.268, oz: 0.018 },
+            { y: 1.285, rx: 0.028, rz: 0.030, ox: s * 0.256, oz: 0.014 },
+            { y: 1.33, rx: 0.016, rz: 0.016, ox: s * 0.246, oz: 0.006 },
+          ],
+          18,
+          true
+        ),
+        bicMat
+      )
     );
-    bicGroup.add(bic);
   }
   tagObject(bicGroup, 'biceps', 'musculaire');
   sys.add(bicGroup);
 
-  // Droit de l'abdomen + ligne blanche + obliques
+  // Droit de l'abdomen — ISOLÉ
   const absGroup = new THREE.Group();
   const absMat = cloneMat(mats.muscle);
   for (let row = 0; row < 4; row++) {
     const y = 1.125 - row * 0.068;
     const h = row === 3 ? 0.095 : 0.056;
     for (const s of [-1, 1]) {
-      const ab = new THREE.Mesh(
-        createSculptedBlob(0.038, h * 0.5, 0.018, () => {}, 16, 12),
-        absMat
-      );
+      const ab = new THREE.Mesh(createSculptedBlob(0.038, h * 0.5, 0.018, () => {}, 16, 12), absMat);
       ab.position.set(s * 0.044, y - (row === 3 ? 0.02 : 0), 0.094 - row * 0.004);
       absGroup.add(ab);
     }
   }
-  const lineaAlba = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.29, 0.008), mats.tendon);
+  const lineaAlba = new THREE.Mesh(new THREE.BoxGeometry(0.008, 0.29, 0.008), cloneMat(mats.tendon));
   lineaAlba.position.set(0, 1.01, 0.096);
   absGroup.add(lineaAlba);
-
-  // External obliques framing waist
-  for (const s of [-1, 1]) {
-    const obl = new THREE.Mesh(
-      createSculptedBlob(0.038, 0.135, 0.062, () => {}, 18, 14),
-      absMat
-    );
-    obl.position.set(s * 0.128, 0.99, 0.024);
-    obl.rotation.z = s * 0.14;
-    absGroup.add(obl);
-  }
   tagObject(absGroup, 'abdominaux', 'musculaire');
   sys.add(absGroup);
 
-  // Quadriceps fémoral (sculpted bellies + patellar tendon)
+  // Obliques externes — ISOLÉS
+  const oblGroup = new THREE.Group();
+  const oblMat = cloneMat(mats.muscle);
+  for (const s of [-1, 1]) {
+    const obl = new THREE.Mesh(createSculptedBlob(0.038, 0.135, 0.062, () => {}, 18, 14), oblMat);
+    obl.position.set(s * 0.128, 0.99, 0.024);
+    obl.rotation.z = s * 0.14;
+    oblGroup.add(obl);
+  }
+  tagObject(oblGroup, 'obliques', 'musculaire');
+  sys.add(oblGroup);
+
+  // Quadriceps fémoral — ISOLÉ
   const quadGroup = new THREE.Group();
   const qMat = cloneMat(mats.muscle);
   for (const s of [-1, 1]) {
-    // Rectus femoris + vasti
-    const rectus = new THREE.Mesh(
-      createLoftedGeometry(
-        [
-          { y: 0.455, rx: 0.022, rz: 0.018, ox: s * 0.112, oz: 0.032 },
-          { y: 0.57, rx: 0.042, rz: 0.038, ox: s * 0.116, oz: 0.044 },
-          { y: 0.69, rx: 0.038, rz: 0.034, ox: s * 0.118, oz: 0.036 },
-          { y: 0.77, rx: 0.022, rz: 0.022, ox: s * 0.118, oz: 0.024 },
-        ],
-        18,
-        true
+    quadGroup.add(
+      new THREE.Mesh(
+        createLoftedGeometry(
+          [
+            { y: 0.455, rx: 0.022, rz: 0.018, ox: s * 0.112, oz: 0.032 },
+            { y: 0.57, rx: 0.042, rz: 0.038, ox: s * 0.116, oz: 0.044 },
+            { y: 0.69, rx: 0.038, rz: 0.034, ox: s * 0.118, oz: 0.036 },
+            { y: 0.77, rx: 0.022, rz: 0.022, ox: s * 0.118, oz: 0.024 },
+          ],
+          18,
+          true
+        ),
+        qMat
       ),
-      qMat
-    );
-    const vastusLat = new THREE.Mesh(
-      createLoftedGeometry(
-        [
-          { y: 0.46, rx: 0.024, rz: 0.022, ox: s * 0.138, oz: 0.016 },
-          { y: 0.60, rx: 0.040, rz: 0.046, ox: s * 0.148, oz: 0.008 },
-          { y: 0.73, rx: 0.028, rz: 0.030, ox: s * 0.146, oz: 0.002 },
-        ],
-        16,
-        true
+      new THREE.Mesh(
+        createLoftedGeometry(
+          [
+            { y: 0.46, rx: 0.024, rz: 0.022, ox: s * 0.138, oz: 0.016 },
+            { y: 0.60, rx: 0.040, rz: 0.046, ox: s * 0.148, oz: 0.008 },
+            { y: 0.73, rx: 0.028, rz: 0.030, ox: s * 0.146, oz: 0.002 },
+          ],
+          16,
+          true
+        ),
+        qMat
       ),
-      qMat
+      new THREE.Mesh(
+        createLoftedGeometry(
+          [
+            { y: 0.455, rx: 0.026, rz: 0.024, ox: s * 0.088, oz: 0.024 },
+            { y: 0.55, rx: 0.032, rz: 0.034, ox: s * 0.084, oz: 0.018 },
+            { y: 0.66, rx: 0.022, rz: 0.026, ox: s * 0.086, oz: 0.012 },
+          ],
+          16,
+          true
+        ),
+        qMat
+      )
     );
-    const vastusMed = new THREE.Mesh(
-      createLoftedGeometry(
-        [
-          { y: 0.455, rx: 0.026, rz: 0.024, ox: s * 0.088, oz: 0.024 },
-          { y: 0.55, rx: 0.032, rz: 0.034, ox: s * 0.084, oz: 0.018 },
-          { y: 0.66, rx: 0.022, rz: 0.026, ox: s * 0.086, oz: 0.012 },
-        ],
-        16,
-        true
-      ),
-      qMat
-    );
-    // Patellar tendon
-    const pTendon = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.042, 0.008), mats.tendon);
+    const pTendon = new THREE.Mesh(new THREE.BoxGeometry(0.018, 0.042, 0.008), cloneMat(mats.tendon));
     pTendon.position.set(s * 0.112, 0.415, 0.036);
-    quadGroup.add(rectus, vastusLat, vastusMed, pTendon);
-
-    // Gastrocnemius calves for visual completeness
-    const calf = new THREE.Mesh(
-      createLoftedGeometry(
-        [
-          { y: 0.14, rx: 0.018, rz: 0.020, ox: s * 0.108, oz: -0.028 },
-          { y: 0.28, rx: 0.046, rz: 0.046, ox: s * 0.112, oz: -0.032 },
-          { y: 0.37, rx: 0.032, rz: 0.030, ox: s * 0.112, oz: -0.024 },
-        ],
-        16,
-        true
-      ),
-      qMat
-    );
-    quadGroup.add(calf);
+    quadGroup.add(pTendon);
   }
   tagObject(quadGroup, 'quadriceps', 'musculaire');
   sys.add(quadGroup);
+
+  // Mollets (Triceps sural + tendon d'Achille) — ISOLÉS
+  const calfGroup = new THREE.Group();
+  const calfMat = cloneMat(mats.muscle);
+  for (const s of [-1, 1]) {
+    calfGroup.add(
+      new THREE.Mesh(
+        createLoftedGeometry(
+          [
+            { y: 0.14, rx: 0.018, rz: 0.020, ox: s * 0.108, oz: -0.028 },
+            { y: 0.28, rx: 0.046, rz: 0.046, ox: s * 0.112, oz: -0.032 },
+            { y: 0.37, rx: 0.032, rz: 0.030, ox: s * 0.112, oz: -0.024 },
+          ],
+          16,
+          true
+        ),
+        calfMat
+      )
+    );
+    const achilles = new THREE.Mesh(
+      createVariableTube([new THREE.Vector3(s * 0.108, 0.15, -0.030), new THREE.Vector3(s * 0.106, 0.032, -0.042)], () => 0.0068, 8, 6),
+      cloneMat(mats.tendon)
+    );
+    calfGroup.add(achilles);
+  }
+  tagObject(calfGroup, 'mollets', 'musculaire');
+  sys.add(calfGroup);
 
   return sys;
 }

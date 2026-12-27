@@ -1,5 +1,7 @@
 export type Subject = 'anatomy' | 'biochemistry';
 
+export type DifficultyLevel = 1 | 2 | 3;
+
 export type AnatomySystem =
   | 'squelette'
   | 'cardio'
@@ -7,6 +9,17 @@ export type AnatomySystem =
   | 'respiratoire'
   | 'digestif'
   | 'musculaire';
+
+export type BodyRegionId =
+  | 'tete'
+  | 'membre-sup'
+  | 'thorax'
+  | 'coeur'
+  | 'abdomen'
+  | 'dos'
+  | 'membre-inf';
+
+export type StructureCategory = 'os' | 'organe' | 'vaisseau' | 'muscle';
 
 export type QuestionKind = 'qcm' | 'vf';
 
@@ -38,7 +51,7 @@ export interface QuizQuestion {
   options: string[];
   correctIndex: number;
   explanation: string;
-  difficulty: 1 | 2 | 3;
+  difficulty: DifficultyLevel;
 }
 
 export interface Flashcard {
@@ -67,19 +80,48 @@ export interface Chapter {
   flashcards: Flashcard[];
 }
 
-export type AnatomyPresetId = 'corps' | 'coeur' | 'cerveau' | 'thorax' | 'abdomen';
+export type AnatomyPresetId =
+  | 'corps'
+  | 'coeur'
+  | 'cerveau'
+  | 'thorax'
+  | 'abdomen'
+  | 'dos'
+  | 'membre-sup'
+  | 'membre-inf';
 
 export interface AnatomyStructure3D {
   id: string;
   name: string;
   latinName: string;
   system: AnatomySystem;
+  regionId: BodyRegionId;
+  category: StructureCategory;
   chapterId: string;
   preset: AnatomyPresetId;
+  /** Niveau 1 : description simple et visuelle pour apprendre le nom et la place */
+  simpleHint: string;
+  /** Niveau 2 : rôle physiologique essentiel */
   role: string;
+  /** Niveau 3 : détail précis de préparation concours PASS/LAS */
   passTip: string;
+  minDifficulty: DifficultyLevel;
   focusTarget: [number, number, number];
   cameraOffset: [number, number, number];
+}
+
+export interface BodyRegionDef {
+  id: BodyRegionId;
+  order: number;
+  title: string;
+  shortTitle: string;
+  subtitle: string;
+  preset: AnatomyPresetId;
+  accentColor: string;
+  systems: AnatomySystem[];
+  structureIds: string[];
+  boneIds: string[];
+  organIds: string[];
 }
 
 export type ElementSymbol = 'C' | 'H' | 'O' | 'N' | 'P' | 'S';
@@ -150,6 +192,9 @@ export interface UserProfile {
   badges: string[];
   reducedMotion: boolean;
   theme: 'light' | 'dark';
+  difficultyLevel: DifficultyLevel;
+  discoveredStructures: string[];
+  masteredStructures: Record<string, DifficultyLevel>;
   totalQuestionsAnswered: number;
   totalCorrectAnswers: number;
   carSessionsCompleted: number;
@@ -180,7 +225,16 @@ export interface ReviewCard {
   lastReviewedAt: string;
 }
 
-export type StudyMode = 'quiz' | '3d-locate' | 'pathway' | 'flashcards' | 'car-mode' | 'boss' | 'review';
+export type StudyMode =
+  | 'quiz'
+  | '3d-locate'
+  | 'pathway'
+  | 'flashcards'
+  | 'car-mode'
+  | 'boss'
+  | 'review'
+  | 'region-tactile'
+  | 'region-visual';
 
 export interface StudySession {
   id: string;
