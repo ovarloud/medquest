@@ -722,7 +722,7 @@ export function RegionQuizStudio({
 
               {/* Level 1 shows easy clue directly; Level 2/3 hide behind toggle */}
               {difficulty === 1 ? (
-                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-900 dark:text-emerald-200">
+                <div className="rounded-2xl bg-emerald-50 border border-emerald-300 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-950 dark:bg-emerald-950/55 dark:border-emerald-500/40 dark:text-emerald-100">
                   <strong>Repère facile :</strong> {currentItem.target.simpleHint}
                 </div>
               ) : (
@@ -740,8 +740,8 @@ export function RegionQuizStudio({
                 <div
                   className={`rounded-2xl p-3.5 text-xs sm:text-sm font-medium flex items-start gap-2 border ${
                     feedback.ok
-                      ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
-                      : 'bg-amber-500/12 border-amber-500/30 text-amber-800 dark:text-amber-200'
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-950 dark:bg-emerald-950/65 dark:border-emerald-500/50 dark:text-emerald-100'
+                      : 'bg-amber-50 border-amber-400 text-amber-950 dark:bg-amber-950/65 dark:border-amber-500/50 dark:text-amber-100'
                   }`}
                 >
                   {feedback.ok ? (
@@ -757,7 +757,7 @@ export function RegionQuizStudio({
                 <button
                   type="button"
                   onClick={handleRevealTarget}
-                  className="w-full py-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 font-bold text-xs min-h-[42px]"
+                  className="w-full py-2.5 rounded-2xl border border-amber-500 bg-amber-50 text-amber-950 dark:bg-amber-950/60 dark:border-amber-500/50 dark:text-amber-100 font-bold text-xs min-h-[42px]"
                 >
                   Montrer où il est (pour apprendre)
                 </button>
@@ -807,11 +807,11 @@ export function RegionQuizStudio({
                 {currentItem.choices.map((ch) => {
                   const isPicked = chosenChoiceId === ch.id;
                   const isRight = ch.id === currentItem.target.id;
-                  let cls = 'border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)]';
+                  let cls = 'border-[var(--border)] bg-[var(--surface)] text-[var(--text)] hover:bg-[var(--surface-muted)]';
                   if (chosenChoiceId) {
-                    if (isRight) cls = 'border-emerald-500 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200';
-                    else if (isPicked) cls = 'border-rose-500 bg-rose-500/15 text-rose-800 dark:text-rose-200';
-                    else cls = 'border-[var(--border)] opacity-55';
+                    if (isRight) cls = 'border-emerald-600 bg-emerald-50 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950/65 dark:text-emerald-100';
+                    else if (isPicked) cls = 'border-rose-600 bg-rose-50 text-rose-950 dark:border-rose-400 dark:bg-rose-950/65 dark:text-rose-100';
+                    else cls = 'border-[var(--border)] opacity-60 text-[var(--text-muted)]';
                   }
                   return (
                     <button
@@ -827,8 +827,8 @@ export function RegionQuizStudio({
                           <div className="text-[11px] font-normal italic opacity-80">{ch.latinName}</div>
                         )}
                       </div>
-                      {chosenChoiceId && isRight && <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />}
-                      {chosenChoiceId && isPicked && !isRight && <XCircle className="w-5 h-5 text-rose-500 shrink-0" />}
+                      {chosenChoiceId && isRight && <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                      {chosenChoiceId && isPicked && !isRight && <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />}
                     </button>
                   );
                 })}
@@ -836,10 +836,10 @@ export function RegionQuizStudio({
 
               {feedback && (
                 <div
-                  className={`rounded-2xl p-3 text-xs leading-relaxed border ${
+                  className={`rounded-2xl p-3 text-xs leading-relaxed border font-medium ${
                     feedback.ok
-                      ? 'bg-emerald-500/12 border-emerald-500/30 text-emerald-800 dark:text-emerald-200'
-                      : 'bg-amber-500/12 border-amber-500/30 text-amber-800 dark:text-amber-200'
+                      ? 'bg-emerald-50 border-emerald-400 text-emerald-950 dark:bg-emerald-950/65 dark:border-emerald-500/50 dark:text-emerald-100'
+                      : 'bg-amber-50 border-amber-400 text-amber-950 dark:bg-amber-950/65 dark:border-amber-500/50 dark:text-amber-100'
                   }`}
                 >
                   {feedback.text}

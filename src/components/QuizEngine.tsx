@@ -303,11 +303,11 @@ export function QuizEngine({
               'border-[var(--border)] bg-[var(--surface)] hover:bg-[var(--surface-muted)] text-[var(--text)]';
             if (isAnswered) {
               if (isCorrectOpt) {
-                cls = 'border-emerald-500 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200';
+                cls = 'border-emerald-600 bg-emerald-50 text-emerald-950 dark:border-emerald-400 dark:bg-emerald-950/65 dark:text-emerald-100';
               } else if (isSelected && !isCorrectOpt) {
-                cls = 'border-rose-500 bg-rose-500/15 text-rose-800 dark:text-rose-200';
+                cls = 'border-rose-600 bg-rose-50 text-rose-950 dark:border-rose-400 dark:bg-rose-950/65 dark:text-rose-100';
               } else {
-                cls = 'border-[var(--border)] opacity-55';
+                cls = 'border-[var(--border)] opacity-60 text-[var(--text-muted)]';
               }
             }
             return (
@@ -319,8 +319,8 @@ export function QuizEngine({
                 className={`w-full text-left rounded-2xl border-2 px-4 py-3.5 text-sm font-semibold min-h-[52px] transition-colors flex items-center justify-between gap-3 ${cls}`}
               >
                 <span>{opt}</span>
-                {isAnswered && isCorrectOpt && <CheckCircle2 className="w-5 h-5 text-emerald-500 shrink-0" />}
-                {isAnswered && isSelected && !isCorrectOpt && <XCircle className="w-5 h-5 text-rose-500 shrink-0" />}
+                {isAnswered && isCorrectOpt && <CheckCircle2 className="w-5 h-5 text-emerald-600 dark:text-emerald-400 shrink-0" />}
+                {isAnswered && isSelected && !isCorrectOpt && <XCircle className="w-5 h-5 text-rose-600 dark:text-rose-400 shrink-0" />}
               </button>
             );
           })}
@@ -330,8 +330,8 @@ export function QuizEngine({
           <div
             className={`rounded-2xl p-4 text-xs sm:text-sm leading-relaxed border ${
               isRight
-                ? 'bg-emerald-500/10 border-emerald-500/30 text-emerald-900 dark:text-emerald-100'
-                : 'bg-amber-500/10 border-amber-500/30 text-amber-900 dark:text-amber-100'
+                ? 'bg-emerald-50 border-emerald-400 text-emerald-950 dark:bg-emerald-950/65 dark:border-emerald-500/50 dark:text-emerald-100'
+                : 'bg-amber-50 border-amber-400 text-amber-950 dark:bg-amber-950/65 dark:border-amber-500/50 dark:text-amber-100'
             }`}
           >
             <div className="font-bold mb-1">{isRight ? 'Exact !' : 'À retenir pour la prochaine fois :'}</div>

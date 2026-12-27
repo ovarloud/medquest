@@ -430,7 +430,7 @@ export function AnatomicalPlateViewer({
       <svg
         ref={svgRef}
         viewBox={`${viewBox.x} ${viewBox.y} ${viewBox.w} ${viewBox.h}`}
-        className="w-full h-[430px] sm:h-[520px] block touch-none cursor-grab active:cursor-grabbing bg-[#F7F9FB]"
+        className="w-full h-[350px] sm:h-[490px] block touch-none cursor-grab active:cursor-grabbing bg-[#F7F9FB]"
         onPointerDown={handleSvgPointerDown}
         onPointerMove={handleSvgPointerMove}
         onPointerUp={handleSvgPointerUpOrCancel}

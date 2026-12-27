@@ -82,7 +82,7 @@ export function BodyRegionsHub({ onOpenRegion }: BodyRegionsHubProps) {
         </div>
 
         {difficulty === 1 && (
-          <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-x-3 gap-y-1">
+          <div className="rounded-2xl bg-emerald-50 border border-emerald-300 px-3.5 py-2.5 text-xs text-emerald-950 dark:bg-emerald-950/55 dark:border-emerald-500/40 dark:text-emerald-100 flex flex-wrap items-center gap-x-3 gap-y-1">
             <span className="font-extrabold">Parcours débutant recommandé :</span>
             <span>1. Explorer avec repères</span>
             <span className="opacity-50">→</span>
