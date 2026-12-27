@@ -16,6 +16,7 @@ import {
 } from './gamification';
 import { BODY_REGIONS } from '../data/bodyRegions';
 import { ANATOMY_STRUCTURES } from '../data/anatomyStructures3D';
+import { PLATE_HOTSPOTS } from '../data/plateHotspots';
 import type { Chapter, QuizQuestion } from '../types';
 
 const sampleQuestion: QuizQuestion = {
@@ -117,9 +118,40 @@ describe('gamification', () => {
 
     const q1 = buildRegionQuizItems('membre-sup', 1, 6, 42);
     expect(q1).toHaveLength(6);
-    expect(q1[0].prompt).toContain('Touche :');
+    expect(q1[0].prompt.length).toBeGreaterThan(2);
+    expect(q1[0].prompt).toBe(q1[0].target.name);
     expect(q1[0].choices).toHaveLength(4);
     expect(q1[0].choices.some((c) => c.id === q1[0].target.id)).toBe(true);
+    // All target IDs within one quiz must be strictly distinct
+    expect(new Set(q1.map((item) => item.target.id)).size).toBe(q1.length);
+
+    // Every single structure across all 7 regions must be accessible at Level 1
+    expect(ANATOMY_STRUCTURES.every((s) => s.minDifficulty === 1)).toBe(true);
+
+    // Every single structure must have a calibrated unique hotspot in PLATE_HOTSPOTS
+    const hotspotIds = new Set(PLATE_HOTSPOTS.map((h) => h.id));
+    expect(PLATE_HOTSPOTS).toHaveLength(ANATOMY_STRUCTURES.length);
+    expect(hotspotIds.size).toBe(ANATOMY_STRUCTURES.length);
+    expect(ANATOMY_STRUCTURES.every((s) => hotspotIds.has(s.id))).toBe(true);
+
+    // Full region quiz with categoryFilter: 'os' returns only bones
+    const armBonesOnly = buildRegionQuizItems('membre-sup', 1, 0, 12, { categoryFilter: 'os' });
+    expect(armBonesOnly).toHaveLength(6);
+    expect(armBonesOnly.every((item) => item.target.category === 'os')).toBe(true);
+
+    // Unmastered items must always come before already-mastered items
+    const prioritized = buildRegionQuizItems('membre-sup', 1, 0, 99, {
+      masteredStructures: {
+        clavicule: 1,
+        scapula: 1,
+        humerus: 1,
+        radius: 1,
+        ulna: 1,
+        deltoide: 1,
+        biceps: 1,
+      },
+    });
+    expect(prioritized[0].target.id).toBe('os-main');
 
     const q3 = buildRegionQuizItems('coeur', 3, 5, 7);
     expect(q3).toHaveLength(5);

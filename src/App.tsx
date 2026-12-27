@@ -257,6 +257,7 @@ export default function App() {
 
           {route.view === 'region' && (
             <RegionQuizStudio
+              key={route.regionId}
               regionId={route.regionId}
               initialActivity={route.activity ?? 'explore'}
               onBack={() => {

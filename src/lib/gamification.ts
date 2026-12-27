@@ -213,19 +213,36 @@ export interface RegionQuizItem {
   choices: AnatomyStructure3D[];
 }
 
+export interface RegionQuizOptions {
+  categoryFilter?: 'all' | 'os' | 'organes';
+  masteredStructures?: Record<string, DifficultyLevel>;
+}
+
 export function buildRegionQuizItems(
   regionId: BodyRegionId,
   difficulty: DifficultyLevel,
-  maxItems = 8,
-  seed = 1
+  maxItems = 0,
+  seed = 1,
+  options: RegionQuizOptions = {}
 ): RegionQuizItem[] {
-  const regionStructures = ANATOMY_STRUCTURES.filter(
+  const { categoryFilter = 'all', masteredStructures } = options;
+
+  let regionStructures = ANATOMY_STRUCTURES.filter(
     (s) => s.regionId === regionId && s.minDifficulty <= difficulty
   );
-  const pool =
-    regionStructures.length >= 3
-      ? regionStructures
-      : ANATOMY_STRUCTURES.filter((s) => s.regionId === regionId);
+  if (regionStructures.length < 1) {
+    regionStructures = ANATOMY_STRUCTURES.filter((s) => s.regionId === regionId);
+  }
+  if (categoryFilter === 'os') {
+    const bones = regionStructures.filter((s) => s.category === 'os');
+    if (bones.length > 0) regionStructures = bones;
+  } else if (categoryFilter === 'organes') {
+    const organs = regionStructures.filter((s) => s.category !== 'os');
+    if (organs.length > 0) regionStructures = organs;
+  }
+
+  const allRegion = ANATOMY_STRUCTURES.filter((s) => s.regionId === regionId);
+  const distractorPoolBase = allRegion.length >= 4 ? allRegion : ANATOMY_STRUCTURES;
 
   const deterministicShuffle = <T,>(arr: T[], s: number): T[] => {
     const copy = [...arr];
@@ -238,9 +255,23 @@ export function buildRegionQuizItems(
     return copy;
   };
 
-  const ordered = deterministicShuffle(pool, seed + difficulty * 97).slice(0, maxItems);
+  let orderedPool: AnatomyStructure3D[];
+  if (masteredStructures) {
+    const unmastered = regionStructures.filter((s) => (masteredStructures[s.id] ?? 0) < difficulty);
+    const mastered = regionStructures.filter((s) => (masteredStructures[s.id] ?? 0) >= difficulty);
+    orderedPool = [
+      ...deterministicShuffle(unmastered, seed + difficulty * 97),
+      ...deterministicShuffle(mastered, seed + difficulty * 193 + 11),
+    ];
+  } else {
+    orderedPool = deterministicShuffle(regionStructures, seed + difficulty * 97);
+  }
+
+  const limit = maxItems > 0 ? maxItems : orderedPool.length;
+  const ordered = orderedPool.slice(0, limit);
+
   return ordered.map((target, idx) => {
-    const distractorsSameRegion = pool.filter((s) => s.id !== target.id);
+    const distractorsSameRegion = distractorPoolBase.filter((s) => s.id !== target.id);
     const extraDistractors = ANATOMY_STRUCTURES.filter(
       (s) => s.id !== target.id && s.category === target.category && s.regionId !== regionId
     );
@@ -253,7 +284,7 @@ export function buildRegionQuizItems(
 
     const prompt =
       difficulty === 1
-        ? `Touche : ${target.name}`
+        ? target.name
         : difficulty === 2
           ? target.role
           : `${target.passTip}`;

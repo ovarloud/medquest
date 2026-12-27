@@ -41,6 +41,7 @@ interface AnatomyViewer3DProps {
   isolationModeOverride?: IsolationMode;
   hideInternalControls?: boolean;
   disableLocateButton?: boolean;
+  quizTargetLayer?: { system: AnatomySystem; id: string } | null;
   onStructureTap?: (structure: AnatomyStructure3D) => void;
   onOpenChapter?: (chapterId: string) => void;
 }
@@ -87,6 +88,7 @@ export function AnatomyViewer3D({
   isolationModeOverride,
   hideInternalControls = false,
   disableLocateButton = false,
+  quizTargetLayer = null,
   onStructureTap,
   onOpenChapter,
 }: AnatomyViewer3DProps) {
@@ -109,6 +111,24 @@ export function AnatomyViewer3D({
   const selectedId = controlledSelectedId !== undefined ? controlledSelectedId : internalSelectedId;
   const isolationMode = isolationModeOverride ?? internalIsolation;
   const difficulty = state.profile.difficultyLevel;
+
+  // Keep callbacks & dynamic props fresh for the mounted Three.js pointer listeners
+  const callbacksRef = useRef({
+    onStructureTap,
+    recordStructureDiscovered,
+    recordLocate3DHit,
+    markExplorerDone,
+  });
+  callbacksRef.current = {
+    onStructureTap,
+    recordStructureDiscovered,
+    recordLocate3DHit,
+    markExplorerDone,
+  };
+  const regionIdRef = useRef(regionId);
+  regionIdRef.current = regionId;
+  const quizTargetLayerRef = useRef(quizTargetLayer);
+  quizTargetLayerRef.current = quizTargetLayer;
 
   // "Pointe en 3D" standalone game mode
   const [locateMode, setLocateMode] = useState(false);
@@ -163,6 +183,21 @@ export function AnatomyViewer3D({
     sceneRefs.current.currentTarget = currentTarget;
     sceneRefs.current.reducedMotion = state.profile.reducedMotion;
   }, [selectedId, isolationMode, locateMode, currentTarget, state.profile.reducedMotion]);
+
+  // Ensure the correct depth/cutaway is open during Tactile Quiz without spoiling the target
+  useEffect(() => {
+    if (!quizTargetLayer) return;
+    setVisibleSystems((prev) => ({ ...prev, [quizTargetLayer.system]: true }));
+    if (
+      quizTargetLayer.id === 'valve-mitrale' ||
+      quizTargetLayer.id === 'valve-tricuspide' ||
+      quizTargetLayer.id === 'valve-aortique'
+    ) {
+      setHeartCutaway(true);
+    } else if (quizTargetLayer.system === 'cardio') {
+      setHeartCutaway(false);
+    }
+  }, [quizTargetLayer?.id, quizTargetLayer?.system]);
 
   // Auto-fly camera to controlledSelectedId when parent changes it (visual/tactile quizzes)
   useEffect(() => {
@@ -394,7 +429,7 @@ export function AnatomyViewer3D({
     };
 
     const onPointerUp = (e: PointerEvent) => {
-      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 6) return;
+      if (Math.hypot(e.clientX - downX, e.clientY - downY) > 10) return;
       const rect = renderer.domElement.getBoundingClientRect();
       pointer.x = ((e.clientX - rect.left) / rect.width) * 2 - 1;
       pointer.y = -((e.clientY - rect.top) / rect.height) * 2 + 1;
@@ -405,19 +440,33 @@ export function AnatomyViewer3D({
         if (systemGroups[sys].visible) candidates.push(...systemGroups[sys].children);
       });
       const hits = raycaster.intersectObjects(candidates, true);
-      const hit = hits.find(
-        (h) => h.object.visible && h.object.userData.structureId && isAncestorsVisible(h.object)
-      );
-      if (!hit) return;
+      const validHits = hits.filter((h) => {
+        if (!h.object.visible || !h.object.userData.structureId || !isAncestorsVisible(h.object)) {
+          return false;
+        }
+        if (h.object.userData.nonInteractive) return false;
+        const m = (h.object as THREE.Mesh).material as THREE.MeshStandardMaterial | undefined;
+        if (m && m.transparent && m.opacity < 0.3) return false;
+        return true;
+      });
+      if (validHits.length === 0) return;
 
-      const hitId = hit.object.userData.structureId as string;
+      const activeRegion = regionIdRef.current;
+      const preferredHit = activeRegion
+        ? validHits.find((h) => {
+            const st = ANATOMY_STRUCTURES.find((s) => s.id === h.object.userData.structureId);
+            return st?.regionId === activeRegion;
+          }) ?? validHits[0]
+        : validHits[0];
+
+      const hitId = preferredHit.object.userData.structureId as string;
       const struct = ANATOMY_STRUCTURES.find((s) => s.id === hitId);
       if (!struct) return;
 
-      recordStructureDiscovered(struct.id);
+      callbacksRef.current.recordStructureDiscovered(struct.id);
 
-      if (onStructureTap) {
-        onStructureTap(struct);
+      if (callbacksRef.current.onStructureTap) {
+        callbacksRef.current.onStructureTap(struct);
         return;
       }
 
@@ -426,7 +475,7 @@ export function AnatomyViewer3D({
         if (hitId === tgt.id) {
           setLocateFeedback({ ok: true, text: `Bravo ! C’est bien : ${tgt.name} (+15 XP).` });
           setLocateScore((s) => s + 1);
-          recordLocate3DHit(tgt.chapterId);
+          callbacksRef.current.recordLocate3DHit(tgt.chapterId);
           setInternalSelectedId(hitId);
           window.setTimeout(() => {
             setTargetIdx((idx) => idx + 1);
@@ -441,7 +490,7 @@ export function AnatomyViewer3D({
         }
       } else {
         setInternalSelectedId(hitId);
-        markExplorerDone(struct.chapterId, 'anatomy', 25);
+        callbacksRef.current.markExplorerDone(struct.chapterId, 'anatomy', 25);
         flyTo(
           [
             struct.focusTarget[0] + struct.cameraOffset[0] * 0.9,
@@ -504,11 +553,25 @@ export function AnatomyViewer3D({
         sceneRefs.current.heartAssembly.scale.setScalar(1);
       }
 
-      // Strict per-structure isolation (solo / ghost / none) + emissive highlight
+      // Strict per-structure isolation (solo / ghost / none) + emissive highlight + tactile quiz depth peeling
       const selId = sceneRefs.current.selectedId;
       const isoMode = sceneRefs.current.isolationMode ?? 'none';
+      const qt = quizTargetLayerRef.current;
+      const activeReg = regionIdRef.current;
 
       ALL_SYSTEMS.forEach((sys) => {
+        const peelGhost =
+          !selId &&
+          qt &&
+          ((activeReg === 'tete' && qt.system === 'nerveux' && sys === 'squelette') ||
+            (activeReg === 'thorax' && qt.system === 'respiratoire' && sys === 'squelette') ||
+            (activeReg === 'dos' && qt.id === 'moelle-epiniere' && sys === 'squelette'));
+        const peelHide =
+          !selId &&
+          qt &&
+          ((activeReg === 'thorax' && qt.system === 'respiratoire' && sys === 'musculaire') ||
+            (activeReg === 'abdomen' && qt.system === 'digestif' && sys === 'musculaire'));
+
         systemGroups[sys].traverse((obj) => {
           if ((obj as THREE.Mesh).isMesh) {
             const mesh = obj as THREE.Mesh;
@@ -517,6 +580,8 @@ export function AnatomyViewer3D({
             const origOpacity = (mesh.userData.origOpacity as number) ?? 1;
             const origTransparent = (mesh.userData.origTransparent as boolean) ?? false;
             const origDepthWrite = (mesh.userData.origDepthWrite as boolean) ?? true;
+
+            mesh.userData.nonInteractive = false;
 
             if (selId && isoMode === 'solo') {
               mesh.visible = isSel;
@@ -527,10 +592,22 @@ export function AnatomyViewer3D({
               }
             } else if (selId && isoMode === 'ghost') {
               mesh.visible = true;
+              if (!isSel) mesh.userData.nonInteractive = true;
               if (mat) {
                 mat.opacity = isSel ? 1 : 0.11;
                 mat.transparent = isSel ? origTransparent : true;
                 mat.depthWrite = isSel ? origDepthWrite : false;
+              }
+            } else if (peelHide) {
+              mesh.visible = false;
+              mesh.userData.nonInteractive = true;
+            } else if (peelGhost) {
+              mesh.visible = true;
+              mesh.userData.nonInteractive = true;
+              if (mat) {
+                mat.opacity = activeReg === 'dos' ? 0.14 : 0.09;
+                mat.transparent = true;
+                mat.depthWrite = false;
               }
             } else {
               mesh.visible = true;

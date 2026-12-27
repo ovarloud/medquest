@@ -1,10 +1,13 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ArrowLeft,
+  ArrowRight,
+  Bone,
   CheckCircle2,
   Compass,
   Eye,
   Focus,
+  Heart,
   HelpCircle,
   Image as ImageIcon,
   RotateCcw,
@@ -29,6 +32,13 @@ interface RegionQuizStudioProps {
   onOpenChapter: (chapterId: string) => void;
 }
 
+function categoryBadge(cat: AnatomyStructure3D['category']): string {
+  if (cat === 'os') return 'Os du squelette';
+  if (cat === 'muscle') return 'Muscle';
+  if (cat === 'vaisseau') return 'Vaisseau';
+  return 'Organe';
+}
+
 export function RegionQuizStudio({
   regionId,
   initialActivity = 'explore',
@@ -41,19 +51,35 @@ export function RegionQuizStudio({
   const difficulty = state.profile.difficultyLevel;
 
   const [activity, setActivity] = useState<'explore' | 'tactile' | 'visual'>(initialActivity);
-  const [viewerMode, setViewerMode] = useState<'3d' | 'plate'>('3d');
+  const [viewerMode, setViewerMode] = useState<'plate' | '3d'>('plate');
+  const [categoryFilter, setCategoryFilter] = useState<'all' | 'os' | 'organes'>('all');
   const [isolation, setIsolation] = useState<IsolationMode>('solo');
   const [selectedId, setSelectedId] = useState<string | null>(null);
+  const [tourIndex, setTourIndex] = useState<number>(-1);
 
-  // Quiz state (tactile + visual)
+  // Quiz state (tactile + visual) — snapshot masteredStructures so answering NEVER reshuffles mid-quiz!
   const [quizSeed, setQuizSeed] = useState(() => Date.now());
+  const [quizMasteredSnapshot, setQuizMasteredSnapshot] = useState<Record<string, DifficultyLevel>>(
+    () => ({ ...(state.profile.masteredStructures ?? {}) })
+  );
   const [qIdx, setQIdx] = useState(0);
   const [score, setScore] = useState(0);
   const [hintShown, setHintShown] = useState(false);
   const [feedback, setFeedback] = useState<{ ok: boolean; text: string } | null>(null);
+  const [wrongTapId, setWrongTapId] = useState<string | null>(null);
+  const [attemptsOnCurrent, setAttemptsOnCurrent] = useState(0);
+  const [revealedTarget, setRevealedTarget] = useState(false);
   const [chosenChoiceId, setChosenChoiceId] = useState<string | null>(null);
   const [quizDone, setQuizDone] = useState(false);
   const [earnedXp, setEarnedXp] = useState(0);
+
+  const wrongTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    return () => {
+      if (wrongTimerRef.current) window.clearTimeout(wrongTimerRef.current);
+    };
+  }, []);
 
   const regionStructures = useMemo(
     () => ANATOMY_STRUCTURES.filter((s) => s.regionId === regionId),
@@ -61,10 +87,15 @@ export function RegionQuizStudio({
   );
   const bones = useMemo(() => regionStructures.filter((s) => s.category === 'os'), [regionStructures]);
   const organs = useMemo(() => regionStructures.filter((s) => s.category !== 'os'), [regionStructures]);
+  const orderedTourList = useMemo(() => [...bones, ...organs], [bones, organs]);
 
   const quizItems = useMemo(
-    () => buildRegionQuizItems(regionId, difficulty, Math.min(8, regionStructures.length), quizSeed),
-    [regionId, difficulty, regionStructures.length, quizSeed]
+    () =>
+      buildRegionQuizItems(regionId, difficulty, 0, quizSeed, {
+        categoryFilter,
+        masteredStructures: quizMasteredSnapshot,
+      }),
+    [regionId, difficulty, quizSeed, categoryFilter, quizMasteredSnapshot]
   );
   const currentItem = quizItems[qIdx];
 
@@ -72,6 +103,11 @@ export function RegionQuizStudio({
     () => computeRegionMastery(region, state.profile.masteredStructures, difficulty),
     [region, state.profile.masteredStructures, difficulty]
   );
+
+  const unmasteredCount = useMemo(() => {
+    const map = state.profile.masteredStructures ?? {};
+    return regionStructures.filter((s) => (map[s.id] ?? 0) < difficulty).length;
+  }, [regionStructures, state.profile.masteredStructures, difficulty]);
 
   const selectedStruct = useMemo(
     () => ANATOMY_STRUCTURES.find((s) => s.id === selectedId) ?? null,
@@ -83,16 +119,27 @@ export function RegionQuizStudio({
     return BODY_REGIONS[(idx + 1) % BODY_REGIONS.length];
   }, [regionId]);
 
-  const startActivity = (nextAct: 'explore' | 'tactile' | 'visual') => {
-    setActivity(nextAct);
-    setQuizSeed((s) => s + 17);
+  const resetQuizState = (newSnapshot = true) => {
+    setQuizSeed((s) => s + 31);
+    if (newSnapshot) {
+      setQuizMasteredSnapshot({ ...(state.profile.masteredStructures ?? {}) });
+    }
     setQIdx(0);
     setScore(0);
     setEarnedXp(0);
     setHintShown(false);
     setFeedback(null);
+    setWrongTapId(null);
+    setAttemptsOnCurrent(0);
+    setRevealedTarget(false);
     setChosenChoiceId(null);
     setQuizDone(false);
+  };
+
+  const startActivity = (nextAct: 'explore' | 'tactile' | 'visual') => {
+    setActivity(nextAct);
+    resetQuizState(true);
+    setTourIndex(-1);
     if (nextAct === 'explore') {
       setSelectedId(null);
       setIsolation('solo');
@@ -104,9 +151,49 @@ export function RegionQuizStudio({
     }
   };
 
+  const handleDifficultyChange = (lvl: DifficultyLevel) => {
+    setDifficultyLevel(lvl);
+    if (activity !== 'explore') {
+      setQuizSeed((s) => s + 43);
+      setQuizMasteredSnapshot({ ...(state.profile.masteredStructures ?? {}) });
+      setQIdx(0);
+      setScore(0);
+      setEarnedXp(0);
+      setHintShown(false);
+      setFeedback(null);
+      setWrongTapId(null);
+      setAttemptsOnCurrent(0);
+      setRevealedTarget(false);
+      setChosenChoiceId(null);
+      setQuizDone(false);
+    }
+  };
+
+  const handleCategoryChange = (nextCat: 'all' | 'os' | 'organes') => {
+    setCategoryFilter(nextCat);
+    if (activity !== 'explore') {
+      setQuizSeed((s) => s + 59);
+      setQuizMasteredSnapshot({ ...(state.profile.masteredStructures ?? {}) });
+      setQIdx(0);
+      setScore(0);
+      setEarnedXp(0);
+      setHintShown(false);
+      setFeedback(null);
+      setWrongTapId(null);
+      setAttemptsOnCurrent(0);
+      setRevealedTarget(false);
+      setChosenChoiceId(null);
+      setQuizDone(false);
+      setSelectedId(null);
+    }
+  };
+
   const advanceQuiz = () => {
     setFeedback(null);
     setHintShown(false);
+    setWrongTapId(null);
+    setAttemptsOnCurrent(0);
+    setRevealedTarget(false);
     setChosenChoiceId(null);
     if (qIdx + 1 < quizItems.length) {
       setQIdx((i) => i + 1);
@@ -116,28 +203,55 @@ export function RegionQuizStudio({
     }
   };
 
+  const handleRevealTarget = () => {
+    if (!currentItem) return;
+    setRevealedTarget(true);
+    setSelectedId(currentItem.target.id);
+    setWrongTapId(null);
+    setFeedback({
+      ok: false,
+      text: `Le voici : ${currentItem.target.name}. ${currentItem.target.simpleHint}`,
+    });
+  };
+
+  const handleTourStep = (nextIdx: number) => {
+    if (orderedTourList.length === 0) return;
+    const bounded = (nextIdx + orderedTourList.length) % orderedTourList.length;
+    const st = orderedTourList[bounded];
+    setTourIndex(bounded);
+    setSelectedId(st.id);
+    recordStructureDiscovered(st.id);
+  };
+
   const handleStructureSelect = (struct: AnatomyStructure3D) => {
     recordStructureDiscovered(struct.id);
 
     if (activity === 'explore') {
       setSelectedId(struct.id);
+      const idx = orderedTourList.findIndex((s) => s.id === struct.id);
+      if (idx >= 0) setTourIndex(idx);
       return;
     }
 
-    if (activity === 'tactile' && currentItem && !feedback?.ok) {
+    if (activity === 'tactile' && currentItem && !feedback?.ok && !revealedTarget) {
       if (struct.id === currentItem.target.id) {
         const res = recordStructureMastered(struct.id, struct.chapterId, difficulty);
         setScore((s) => s + 1);
         setEarnedXp((x) => x + res.xpGained);
         setSelectedId(struct.id);
+        setWrongTapId(null);
         setFeedback({
           ok: true,
           text: `Bravo ! C’est bien : ${struct.name} (+${res.xpGained} XP)`,
         });
       } else {
+        setAttemptsOnCurrent((a) => a + 1);
+        setWrongTapId(struct.id);
+        if (wrongTimerRef.current) window.clearTimeout(wrongTimerRef.current);
+        wrongTimerRef.current = window.setTimeout(() => setWrongTapId(null), 1500);
         setFeedback({
           ok: false,
-          text: `Tu as touché « ${struct.name} ». Essaie encore ! Indice : ${currentItem.target.simpleHint}`,
+          text: `Tu as touché « ${struct.name} ». Essaie encore !`,
         });
       }
     }
@@ -162,10 +276,19 @@ export function RegionQuizStudio({
     }
   };
 
-  // In Visual Quiz, the viewer automatically isolates & dynamically zooms onto the target
-  const viewerSelectedId = activity === 'visual' && currentItem && !quizDone ? currentItem.target.id : selectedId;
+  // Visual Quiz isolates & dynamically zooms onto the target; Tactile reveals on right answer or reveal
+  const viewerSelectedId =
+    activity === 'visual' && currentItem && !quizDone ? currentItem.target.id : selectedId;
   const viewerIsolation: IsolationMode =
-    activity === 'visual' ? 'solo' : activity === 'tactile' && !feedback?.ok ? 'none' : isolation;
+    activity === 'visual'
+      ? 'solo'
+      : activity === 'tactile' && !feedback?.ok && !revealedTarget
+        ? 'none'
+        : isolation;
+  const tactileTargetLayer =
+    activity === 'tactile' && !quizDone && !feedback?.ok && !revealedTarget && currentItem
+      ? { system: currentItem.target.system, id: currentItem.target.id }
+      : null;
 
   return (
     <div className="max-w-6xl mx-auto space-y-4">
@@ -188,17 +311,8 @@ export function RegionQuizStudio({
           </div>
         </div>
 
-        {/* 3D / HD Plate Switcher */}
+        {/* HD Plate / 3D Switcher (Planche HD default for ultra-realistic visual revision!) */}
         <div className="inline-flex bg-[var(--surface-muted)] p-1 rounded-2xl">
-          <button
-            type="button"
-            onClick={() => setViewerMode('3d')}
-            className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 min-h-[36px] ${
-              viewerMode === '3d' ? 'bg-[var(--surface)] text-[var(--primary)] shadow-sm' : 'text-[var(--text-muted)]'
-            }`}
-          >
-            <Compass className="w-3.5 h-3.5" /> Modèle 3D
-          </button>
           <button
             type="button"
             onClick={() => setViewerMode('plate')}
@@ -207,6 +321,15 @@ export function RegionQuizStudio({
             }`}
           >
             <ImageIcon className="w-3.5 h-3.5" /> Planche HD
+          </button>
+          <button
+            type="button"
+            onClick={() => setViewerMode('3d')}
+            className={`px-3 py-2 rounded-xl text-xs font-bold inline-flex items-center gap-1.5 min-h-[36px] ${
+              viewerMode === '3d' ? 'bg-[var(--surface)] text-[var(--primary)] shadow-sm' : 'text-[var(--text-muted)]'
+            }`}
+          >
+            <Compass className="w-3.5 h-3.5" /> Modèle 3D
           </button>
         </div>
       </div>
@@ -218,16 +341,7 @@ export function RegionQuizStudio({
             <button
               key={lvl}
               type="button"
-              onClick={() => {
-                setDifficultyLevel(lvl);
-                if (activity !== 'explore') {
-                  setQIdx(0);
-                  setScore(0);
-                  setFeedback(null);
-                  setChosenChoiceId(null);
-                  setQuizDone(false);
-                }
-              }}
+              onClick={() => handleDifficultyChange(lvl)}
               className={`flex-1 sm:flex-none whitespace-nowrap px-3 py-1.5 rounded-xl text-[11px] font-bold transition-colors min-h-[34px] ${
                 difficulty === lvl ? 'text-white shadow-sm' : 'text-[var(--text-muted)] hover:bg-[var(--surface-muted)]'
               }`}
@@ -260,27 +374,59 @@ export function RegionQuizStudio({
         </div>
       </div>
 
+      {/* Category Filter Bar (when region has both bones and organs) */}
+      {bones.length > 0 && organs.length > 0 && activity !== 'explore' && (
+        <div className="flex flex-wrap items-center gap-1.5">
+          <span className="text-[11px] font-bold text-[var(--text-muted)] mr-1">Réviser :</span>
+          {(
+            [
+              { id: 'all', label: `Tout (${regionStructures.length})`, icon: Sparkles },
+              { id: 'os', label: `Os seuls (${bones.length})`, icon: Bone },
+              { id: 'organes', label: `Organes & muscles (${organs.length})`, icon: Heart },
+            ] as const
+          ).map(({ id, label, icon: Icon }) => (
+            <button
+              key={id}
+              type="button"
+              onClick={() => handleCategoryChange(id)}
+              className={`px-3 py-1.5 rounded-full text-[11px] font-bold inline-flex items-center gap-1 border transition-colors ${
+                categoryFilter === id
+                  ? 'bg-[var(--primary)] text-white border-[var(--primary)]'
+                  : 'bg-[var(--surface)] border-[var(--border)] text-[var(--text-muted)] hover:border-[var(--primary)]'
+              }`}
+            >
+              <Icon className="w-3 h-3" /> {label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Main Split Layout */}
       <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
-        {/* Left: Interactive 3D / HD Plate */}
+        {/* Left: Ultra-Realistic HD Plate / Interactive 3D */}
         <div className="lg:col-span-7 space-y-2.5">
-          {viewerMode === '3d' ? (
+          {viewerMode === 'plate' ? (
+            <AnatomicalPlateViewer
+              regionId={regionId}
+              selectedId={viewerSelectedId}
+              wrongTapId={wrongTapId}
+              activePlaneHintId={activity === 'tactile' && !quizDone ? currentItem?.target.id ?? null : null}
+              isolateSelected={viewerIsolation === 'solo'}
+              hideLabels={activity !== 'explore' && !feedback?.ok && !revealedTarget && !chosenChoiceId}
+              showTargetPins={activity === 'tactile' && difficulty === 1 && !quizDone && !feedback?.ok && !revealedTarget}
+              showAllLabelsDefault={activity === 'explore' && difficulty === 1}
+              onSelect={handleStructureSelect}
+            />
+          ) : (
             <AnatomyViewer3D
               regionId={regionId}
               controlledSelectedId={viewerSelectedId}
               isolationModeOverride={viewerIsolation}
+              quizTargetLayer={tactileTargetLayer}
               hideInternalControls
               disableLocateButton
               compact
               onStructureTap={handleStructureSelect}
-            />
-          ) : (
-            <AnatomicalPlateViewer
-              regionId={regionId}
-              selectedId={viewerSelectedId}
-              isolateSelected={viewerIsolation === 'solo'}
-              hideLabels={activity !== 'explore' && !feedback?.ok && !chosenChoiceId}
-              onSelect={handleStructureSelect}
             />
           )}
 
@@ -310,7 +456,10 @@ export function RegionQuizStudio({
               {selectedId && (
                 <button
                   type="button"
-                  onClick={() => setSelectedId(null)}
+                  onClick={() => {
+                    setSelectedId(null);
+                    setTourIndex(-1);
+                  }}
                   className="inline-flex items-center gap-1 text-xs font-bold text-[var(--primary)]"
                 >
                   <RotateCcw className="w-3.5 h-3.5" /> Tout revoir
@@ -320,30 +469,57 @@ export function RegionQuizStudio({
           )}
         </div>
 
-        {/* Right: Element Checklist OR Quiz Card */}
+        {/* Right: Guided Tour & Element Checklist OR Quiz Card */}
         <div className="lg:col-span-5 space-y-3">
           {activity === 'explore' && (
             <>
+              {/* Step-by-step Guided Tour bar */}
+              <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-3.5 flex items-center justify-between gap-2 shadow-sm">
+                <button
+                  type="button"
+                  onClick={() => handleTourStep(tourIndex <= 0 ? orderedTourList.length - 1 : tourIndex - 1)}
+                  className="px-3 py-2 rounded-xl border border-[var(--border)] bg-[var(--surface-muted)] text-xs font-bold inline-flex items-center gap-1 min-h-[38px]"
+                >
+                  <ArrowLeft className="w-3.5 h-3.5" /> Préc.
+                </button>
+                <div className="text-center min-w-0">
+                  <div className="text-[10px] font-extrabold uppercase tracking-wider text-[var(--primary)]">
+                    Visite guidée
+                  </div>
+                  <div className="text-xs font-bold truncate">
+                    {tourIndex >= 0
+                      ? `${tourIndex + 1} / ${orderedTourList.length}`
+                      : `Découvrir (${orderedTourList.length})`}
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => handleTourStep(tourIndex + 1)}
+                  className="px-3 py-2 rounded-xl bg-[var(--primary)] text-white text-xs font-bold inline-flex items-center gap-1 min-h-[38px]"
+                >
+                  Suivant <ArrowRight className="w-3.5 h-3.5" />
+                </button>
+              </div>
+
               {/* Active structure card */}
               {selectedStruct ? (
                 <div className="rounded-3xl border border-[var(--primary)]/35 bg-[var(--surface)] p-4 shadow-sm space-y-2.5">
                   <div className="flex items-start justify-between gap-2">
                     <div>
                       <span className="text-[10px] font-extrabold uppercase tracking-wider px-2 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)]">
-                        {selectedStruct.category === 'os'
-                          ? 'Os du squelette'
-                          : selectedStruct.category === 'muscle'
-                            ? 'Muscle'
-                            : selectedStruct.category === 'vaisseau'
-                              ? 'Vaisseau'
-                              : 'Organe'}
+                        {categoryBadge(selectedStruct.category)}
                       </span>
                       <h2 className="text-lg font-extrabold mt-1">{selectedStruct.name}</h2>
-                      <div className="text-xs italic text-[var(--text-muted)]">{selectedStruct.latinName}</div>
+                      {difficulty >= 2 && (
+                        <div className="text-xs italic text-[var(--text-muted)]">{selectedStruct.latinName}</div>
+                      )}
                     </div>
                     <button
                       type="button"
-                      onClick={() => setSelectedId(null)}
+                      onClick={() => {
+                        setSelectedId(null);
+                        setTourIndex(-1);
+                      }}
                       className="text-xs font-semibold text-[var(--text-muted)] hover:text-[var(--text)]"
                     >
                       Tout voir
@@ -351,13 +527,11 @@ export function RegionQuizStudio({
                   </div>
 
                   <p className="text-sm leading-relaxed">
-                    <strong>Repère simple :</strong> {selectedStruct.simpleHint}
+                    <strong>Où le repérer :</strong> {selectedStruct.simpleHint}
                   </p>
-                  {difficulty >= 2 && (
-                    <p className="text-xs leading-relaxed text-[var(--text-muted)]">
-                      <strong className="text-[var(--text)]">Rôle :</strong> {selectedStruct.role}
-                    </p>
-                  )}
+                  <p className="text-xs leading-relaxed text-[var(--text-muted)]">
+                    <strong className="text-[var(--text)]">À quoi il sert :</strong> {selectedStruct.role}
+                  </p>
                   {difficulty >= 3 && (
                     <div className="rounded-2xl bg-[var(--primary-soft)]/60 p-3 text-xs leading-relaxed">
                       <strong className="text-[var(--primary)]">Concours PASS/LAS :</strong> {selectedStruct.passTip}
@@ -383,9 +557,13 @@ export function RegionQuizStudio({
                 </div>
               ) : (
                 <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2">
-                  <div className="font-bold text-sm">Touche un os ou un organe pour l’isoler seul</div>
+                  <div className="font-bold text-sm">
+                    {difficulty === 1
+                      ? 'Appuie sur « Suivant » ou touche un os / organe'
+                      : 'Touche un os ou un organe pour l’isoler seul'}
+                  </div>
                   <p className="text-xs text-[var(--text-muted)] leading-relaxed">
-                    Chaque élément de cette partie est séparé individuellement. Choisis une pastille ci-dessous ou clique directement sur le modèle pour zoomer dessus.
+                    Chaque élément de cette partie est séparé individuellement. Clique directement sur l’illustration HD ou utilise les pastilles ci-dessous pour zoomer dessus.
                   </p>
                 </div>
               )}
@@ -393,8 +571,8 @@ export function RegionQuizStudio({
               {/* Bones List */}
               {bones.length > 0 && (
                 <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
-                  <div className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
-                    Os de cette partie ({bones.length})
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
+                    <Bone className="w-3.5 h-3.5" /> Os de cette partie ({bones.length})
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {bones.map((b) => {
@@ -425,8 +603,8 @@ export function RegionQuizStudio({
               {/* Organs / Vessels / Muscles List */}
               {organs.length > 0 && (
                 <div className="rounded-3xl border border-[var(--border)] bg-[var(--surface)] p-4 space-y-2.5">
-                  <div className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)]">
-                    Organes, vaisseaux & muscles ({organs.length})
+                  <div className="text-xs font-extrabold uppercase tracking-wider text-[var(--text-muted)] flex items-center gap-1.5">
+                    <Heart className="w-3.5 h-3.5 text-rose-500" /> Organes, vaisseaux & muscles ({organs.length})
                   </div>
                   <div className="flex flex-wrap gap-1.5">
                     {organs.map((o) => {
@@ -469,12 +647,21 @@ export function RegionQuizStudio({
                 </p>
               </div>
               <div className="flex flex-col gap-2">
+                {unmasteredCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => startActivity(activity)}
+                    className="w-full py-3 rounded-2xl bg-amber-500 text-white font-bold text-sm"
+                  >
+                    Réviser les {unmasteredCount} élément{unmasteredCount > 1 ? 's' : ''} restant{unmasteredCount > 1 ? 's' : ''}
+                  </button>
+                )}
                 {difficulty < 3 && (
                   <button
                     type="button"
                     onClick={() => {
                       setDifficultyLevel((difficulty + 1) as DifficultyLevel);
-                      startActivity(activity);
+                      resetQuizState(true);
                     }}
                     className="w-full py-3 rounded-2xl bg-[var(--primary)] text-white font-bold text-sm"
                   >
@@ -513,27 +700,41 @@ export function RegionQuizStudio({
                 <div
                   className="h-full transition-all"
                   style={{
-                    width: `${Math.round(((qIdx + (feedback?.ok ? 1 : 0)) / quizItems.length) * 100)}%`,
+                    width: `${Math.round(((qIdx + (feedback?.ok || revealedTarget ? 1 : 0)) / quizItems.length) * 100)}%`,
                     background: region.accentColor,
                   }}
                 />
               </div>
 
-              <div className="space-y-1.5">
+              <div className="space-y-2">
+                <div className="flex items-center gap-2">
+                  <span className="inline-flex items-center gap-1 text-[10px] font-extrabold uppercase tracking-wider px-2.5 py-0.5 rounded-full bg-[var(--primary-soft)] text-[var(--primary)]">
+                    {currentItem.target.category === 'os' ? 'Os à trouver' : categoryBadge(currentItem.target.category) + ' à trouver'}
+                  </span>
+                </div>
                 <div className="text-[11px] font-bold uppercase tracking-wider text-[var(--text-muted)]">
                   Touche directement sur l’illustration :
                 </div>
-                <div className="text-base sm:text-lg font-extrabold leading-snug">{currentItem.prompt}</div>
+                <div className="text-lg sm:text-xl font-extrabold leading-snug text-[var(--text)]">
+                  {currentItem.prompt}
+                </div>
               </div>
 
-              <button
-                type="button"
-                onClick={() => setHintShown(true)}
-                className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--accent)]"
-              >
-                <HelpCircle className="w-4 h-4" />
-                {hintShown ? currentItem.hint : 'Besoin d’un indice ?'}
-              </button>
+              {/* Level 1 shows easy clue directly; Level 2/3 hide behind toggle */}
+              {difficulty === 1 ? (
+                <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5 text-xs leading-relaxed text-emerald-900 dark:text-emerald-200">
+                  <strong>Repère facile :</strong> {currentItem.target.simpleHint}
+                </div>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setHintShown(true)}
+                  className="inline-flex items-center gap-1.5 text-xs font-bold text-[var(--accent)]"
+                >
+                  <HelpCircle className="w-4 h-4" />
+                  {hintShown ? currentItem.hint : 'Besoin d’un indice ?'}
+                </button>
+              )}
 
               {feedback && (
                 <div
@@ -543,12 +744,26 @@ export function RegionQuizStudio({
                       : 'bg-amber-500/12 border-amber-500/30 text-amber-800 dark:text-amber-200'
                   }`}
                 >
-                  {feedback.ok ? <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" /> : <Sparkles className="w-4 h-4 mt-0.5 shrink-0" />}
+                  {feedback.ok ? (
+                    <CheckCircle2 className="w-4 h-4 mt-0.5 shrink-0" />
+                  ) : (
+                    <Sparkles className="w-4 h-4 mt-0.5 shrink-0" />
+                  )}
                   <span>{feedback.text}</span>
                 </div>
               )}
 
-              {feedback?.ok && (
+              {!feedback?.ok && !revealedTarget && attemptsOnCurrent >= 2 && (
+                <button
+                  type="button"
+                  onClick={handleRevealTarget}
+                  className="w-full py-2.5 rounded-2xl border border-amber-500/40 bg-amber-500/10 text-amber-900 dark:text-amber-200 font-bold text-xs min-h-[42px]"
+                >
+                  Montrer où il est (pour apprendre)
+                </button>
+              )}
+
+              {(feedback?.ok || revealedTarget) && (
                 <button
                   type="button"
                   onClick={advanceQuiz}

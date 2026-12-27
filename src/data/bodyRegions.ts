@@ -17,10 +17,10 @@ export const DIFFICULTY_META: Record<
     level: 1,
     label: 'Niveau 1 · Découverte',
     shortLabel: 'Découverte',
-    description: 'Apprends simplement le nom et la place de chaque os et chaque organe.',
+    description: 'Nom simple, repère visuel visible et cibles d’aide sur l’illustration — idéal pour tout apprendre étape par étape.',
     badgeColor: '#059669',
     xpMultiplier: 1.0,
-    example: 'Ex. : « Touche le fémur »',
+    example: 'Ex. : « Touche le fémur » (repère affiché)',
   },
   2: {
     level: 2,

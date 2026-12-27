@@ -80,6 +80,17 @@ export function BodyRegionsHub({ onOpenRegion }: BodyRegionsHubProps) {
             />
           </div>
         </div>
+
+        {difficulty === 1 && (
+          <div className="rounded-2xl bg-emerald-500/10 border border-emerald-500/25 px-3.5 py-2.5 text-xs text-emerald-900 dark:text-emerald-200 flex flex-wrap items-center gap-x-3 gap-y-1">
+            <span className="font-extrabold">Parcours débutant recommandé :</span>
+            <span>1. Explorer avec repères</span>
+            <span className="opacity-50">→</span>
+            <span>2. Quiz tactile guidé</span>
+            <span className="opacity-50">→</span>
+            <span>3. Quiz visuel</span>
+          </div>
+        )}
       </section>
 
       {/* 7 Body Region Cards */}
@@ -97,7 +108,7 @@ export function BodyRegionsHub({ onOpenRegion }: BodyRegionsHubProps) {
               <div className="flex items-start justify-between gap-3">
                 <div className="space-y-1 min-w-0">
                   <div className="text-[10px] font-extrabold uppercase tracking-wider" style={{ color: region.accentColor }}>
-                    Partie {region.order}/7
+                    Partie {region.order}/7 · {m.masteredCount}/{m.totalCount} maîtrisés
                   </div>
                   <h3 className="font-extrabold text-base leading-snug">{region.title}</h3>
                   <p className="text-xs text-[var(--text-muted)] leading-relaxed">{region.subtitle}</p>
